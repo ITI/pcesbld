@@ -34,6 +34,8 @@ netSwitchIdx = 3
 netEndptIdx = 4
 netRouterIdx = 5
 netGroupIdx = 6
+netPKeyIdx = 7
+netPValueIdx = 8
 
 devNameIdx = 0
 devModelIdx = 1
@@ -42,6 +44,8 @@ devPeerIdx = 3
 devFacesIdx = 4
 devOpSrcIdx = 5
 devOpIdx = 6
+devPKeyIdx = 7
+devPValueIdx = 8
 
 
 endptNameIdx = 0
@@ -52,6 +56,8 @@ endptAccelNameIdx = 4
 endptAccelModelIdx = 5
 endptPeerIdx = 6
 endptNetworkIdx = 7
+endptPKeyIdx = 8
+endptPValueIdx = 9
 
 flowNameIdx = 0
 flowSrcIdx = 1
@@ -60,6 +66,15 @@ flowModeIdx = 3
 flowReqRateIdx = 4
 flowFrameSizeIdx = 5
 flowGroupIdx = 6
+flowPKeyIdx = 7
+flowPValueIdx = 8
+
+wiredConnPKeyIdx = 3
+wiredConnPValueIdx = 4
+
+wirelessDirectedIdx = 3
+wirelessConnPKeyIdx = 4
+wirelessConnPValueIdx = 5
 
 networks = False
 switches = False
@@ -78,6 +93,11 @@ class Network:
         self.routers = []
         self.endpts  = []
         self.groups = []
+        self.pdict = {}
+
+        if len( row[netPKeyIdx] ) > 0:
+            self.pdict[ row[netPKeyIdx] ] = str(row[netPValueIdx])
+
         networkNames[self.name] = self
 
     def addSwitch(self, switchName):
@@ -95,6 +115,10 @@ class Network:
     def addGroup(self, groupName):
         if groupName not in self.groups:
             self.groups.append(groupName)
+
+    def addPDictEntry(self, pdictKey, pdictValue):
+        if pdictKey not in self.pdict:
+            self.pdict[pdictKey] = pdictValue
 
     def validate(self):
         if not validateFlag:
@@ -131,7 +155,12 @@ class Network:
 
     def repDict(self):
         rd = {'name': self.name, 'groups': self.groups, 'netscale': self.netscale, 'mediatype': self.mediatype,
-              'endpts': self.endpts, 'switches': self.switches, 'routers': self.routers}
+                  'endpts': self.endpts, 'switches': self.switches, 'routers': self.routers}
+
+        if len(self.pdict) > 0:
+            rd['pdict'] = self.pdict
+        }
+
         return rd
 
     def attrbDict(self):
@@ -148,6 +177,10 @@ class Switch:
         self.intrfcs = []
         self.netRef = {}
         self.wirelessIntrfc = {}
+        self.pdict = {}
+
+        if len( row[devPKeyIdx] ) > 0:
+            self.pdict[ row[devPKeyIdx] ] = str(row[devPValueIdx])
 
         switchNames[self.name] = self 
         devNames[self.name] = self
@@ -200,6 +233,11 @@ class Switch:
     def addIntrfc(self, intrfcDict):
         self.intrfcs.append(intrfcDict)
 
+    def addPDictEntry(self, pdictKey, pdictValue):
+        if pdictKey not in self.pdict:
+            self.pdict[pdictKey] = pdictValue
+
+
     def validate(self):
         if not validateFlag:
             return True, ""
@@ -230,6 +268,11 @@ class Switch:
 
     def repDict(self):
         rd = {'name': self.name, 'groups': self.groups, 'model': self.model, 'interfaces': self.intrfcs}
+
+        if len(self.pdict) > 0:
+            rd['pdict'] = self.pdict
+        }
+
         return rd
 
     def attrbDict(self):
@@ -246,6 +289,11 @@ class Router:
         self.faces = []
         self.intrfcs = []
         self.netRef = {}
+        self.pdict = {}
+
+        if len( row[devPKeyIdx] ) > 0:
+            self.pdict[ row[devPKeyIdx] ] = str(row[devPValueIdx])
+
 
         routerNames[self.name] = self
         devNames[self.name] = self
@@ -264,6 +312,10 @@ class Router:
 
     def addIntrfc(self, intrfcDict):
         self.intrfcs.append(intrfcDict)
+
+    def addPDictEntry(self, pdictKey, pdictValue):
+        if pdictKey not in self.pdict:
+            self.pdict[pdictKey] = pdictValue
 
     def validate(self):
         if not validateFlag:
@@ -294,6 +346,11 @@ class Router:
     def repDict(self):
         rd = {'name': self.name, 'groups': self.groups, 'model': self.model, 
             'interfaces': self.intrfcs}
+
+        if len(self.pdict) > 0:
+            rd['pdict'] = self.pdict
+        }
+
         return rd
 
     def attrbDict(self):
@@ -311,6 +368,11 @@ class Endpt:
         self.faces = []
         self.intrfcs = []
         self.netRef = {}
+        self.pdict = {}
+
+        if len( row[devPKeyIdx] ) > 0:
+            self.pdict[ row[devPKeyIdx] ] = str(row[devPValueIdx]) 
+
         endptNames[self.name] = self
         devNames[self.name] = self
 
@@ -333,6 +395,9 @@ class Endpt:
     def addIntrfc(self, intrfcDict):
         self.intrfcs.append(intrfcDict)
 
+    def addPDictEntry(self, pdictKey, pdictValue):
+        if pdictKey not in self.pdict:
+            self.pdict[pdictKey] = pdictValue
 
     def validate(self):
         if len(self.cores)==0:
@@ -374,6 +439,11 @@ class Endpt:
     def repDict(self):
         rd = {'name': self.name, 'groups': self.groups, 'model': self.model, 'cores': int(self.cores), \
                 'accel': self.accel, 'interfaces': self.intrfcs}
+
+        if len(self.pdict) > 0:
+            rd['pdict'] = self.pdict
+        }
+
         return rd
 
     def repDesc(self):
@@ -390,6 +460,15 @@ class WirelessConnection:
         self.network = row[2]
         self.mediatype = "wireless"
         self.hub = row[1]
+        self.pdict = {}
+
+        if len( row[devPKeyIdx] ) > 0:
+            self.pdict[ row[devPKeyIdx] ] = str(row[devPValueIdx]) 
+
+
+    def addPDictEntry(self, pdictKey, pdictValue):
+        if pdictKey not in self.pdict:
+            self.pdict[pdictKey] = pdictValue
 
     def validate(self):
         if not validateFlag:
@@ -440,6 +519,8 @@ class WirelessConnection:
         intrfc['groups'] = []
         intrfc['device'] = devName
         intrfc['carry'] = []
+        if len(self.pdict) > 0:
+            intrfc['pdict'] = self.pdict
 
         swtch = switchNames[self.hub]
         hubIntrfc = swtch.wirelessIntrfc[self.network]
@@ -472,6 +553,7 @@ class Flow:
         self.mode   = row[flowModeIdx]
         self.framesize = row[flowFrameSizeIdx]
         self.groups = []
+        self.pdict = {}
 
         self.init['name'] = row[flowNameIdx]
         self.init['srcdev'] = row[flowSrcIdx]
@@ -485,6 +567,10 @@ class Flow:
 
     def addGroup(self, group):
         self.groups.append(group)
+
+    def addPDictEntry(self, pdictKey, pdictValue):
+        if pdictKey not in self.pdict:
+            self.pdict[pdictKey] = pdictValue
 
     def validate(self):
         if not validateFlag:
@@ -532,6 +618,10 @@ class Flow:
         if self.init['framesize'].isnumeric():
             self.init['framesize'] = int(self.init['framesize'])
         self.init['groups'] = self.groups
+
+        if len(self.pdict) > 0:
+            self.init['pdict'] = self.pdict
+
         return self.init
 
     def repDesc(self):
@@ -564,6 +654,10 @@ class WiredConnection:
         self.dev1 = row[0]
         self.dev2 = row[1]
         self.cable = row[2]
+        self.pdict = {}
+
+        if len( row[devPKeyIdx] ) > 0:
+            self.pdict[ row[devPKeyIdx] ] = str(row[devPValueIdx]) 
 
     def createCabledIntrfcs(self):
         if not self.cable:
@@ -577,6 +671,7 @@ class WiredConnection:
         intrfc1['wireless'] = []
         intrfc1['faces'] = ""
         intrfc1['mediatype'] = 'wired'
+        intrfc1['pdict'] = self.pdict
 
         if self.dev1 in switchNames:
             intrfc1['devtype'] = 'Switch'
@@ -607,6 +702,9 @@ class WiredConnection:
         intrfc2['wireless'] = []
         intrfc2['mediatype'] = 'wired'
         intrfc2['faces'] = ""
+
+        if len(self.pdict) > 0:
+            intrfc2['pdict'] = self.pdict
 
         if self.dev2 in switchNames:
             intrfc2['devtype'] = 'Switch'
@@ -661,6 +759,10 @@ class WiredConnection:
         intrfc1['carry'] = []
         intrfc1['wireless'] = []
         intrfc1['faces'] = ""
+
+        if len(self.pdict) > 0:
+            intrfc1['pdict'] = self.pdict
+
         newIntrfc1 = True
 
         if self.dev1 in switchNames:
@@ -713,6 +815,9 @@ class WiredConnection:
         intrfc2['faces'] = intrfc1['faces']
         intrfc2['mediatype'] = intrfc1['mediatype']
 
+        if len(self.pdict) > 0:
+            intrfc2['pdict'] = self.pdict
+
         newIntrfc2 = True
 
         if self.dev2 in switchNames:
@@ -754,6 +859,11 @@ class WiredConnection:
             intrfcList.append(intrfc2)
 
         return msgs
+
+    def addPDictEntry(self, pdictKey, pdictValue):
+        if pdictKey not in self.pdict:
+            self.pdict[pdictKey] = pdictValue
+
 
     def validate(self):
         if not validateFlag:
@@ -1252,7 +1362,7 @@ def main():
 
             if matchCode == "Networks": 
                     networks = True
-                    maxCols = 7
+                    maxCols = 9
                     switches = False
                     routers  = False
                     endpoints = False
@@ -1264,7 +1374,7 @@ def main():
             elif matchCode == "Switches": 
                     networks = False
                     switches = True
-                    maxCols = 7
+                    maxCols = 9
                     routers  = False
                     endpoints = False
                     wiredConn = False
@@ -1276,7 +1386,7 @@ def main():
                     networks = False
                     switches = False
                     routers  = True
-                    maxCols = 7
+                    maxCols = 9
                     endpoints = False
                     wiredConn = False
                     wirelessConn = False
@@ -1288,7 +1398,7 @@ def main():
                     switches = False
                     routers  = False
                     endpoints = True
-                    maxCols = 8
+                    maxCols = 10 
                     wiredConn = False
                     wirelessConn = False
                     flows = False
@@ -1300,7 +1410,7 @@ def main():
                     routers  = False
                     endpoints = False
                     wiredConn = True
-                    maxCols = 3
+                    maxCols = 5
                     wirelessConn = False
                     flows = False
                     continue
@@ -1313,7 +1423,7 @@ def main():
                     wiredConn = False
                     flows = False
                     wirelessConn = True
-                    maxCols = 3
+                    maxCols = 5
                     continue
 
             elif matchCode == "Flows": 
@@ -1324,7 +1434,7 @@ def main():
                     wiredConn = False
                     wirelessConn = False
                     flows = True 
-                    maxCols = 8
+                    maxCols = 10
                     continue
 
             row = row[:maxCols]
@@ -1363,9 +1473,8 @@ def main():
                     networkList[-1].addGroup(group)
                     group = ''
 
-                if len(row[netGroupIdx]) > 0:
-                    networkList[-1].addGroup(group)
-                    group = ''
+                if len(row[netPKeyIdx]) > 0:
+                    networkList[-1].addPDictEntry(row[netPKeyIdx], str(row[netPValueIdx])))
 
                 continue
 
@@ -1479,16 +1588,29 @@ def main():
                 continue
 
             if wiredConn:
-                wiredConnList.append(WiredConnection(row))
+                if len(row[0] == 0):
+                    wiredConnList.append(WiredConnection(row))
+                else :
+                    wc = wiredConnList[-1]
+                    if len(row[wiredConnPKeyIdx]) > 0: 
+                        wc.addPDictEntry(row[wiredConnPKeyIdx], str(row[wiredConnPValueIdx]))
 
             if wirelessConn:
-                wirelessConnList.append(WirelessConnection(row))
+                if len(row[0] == 0):
+                    wirelessConnList.append(WiredConnection(row))
+                else :
+                    wc = wirelessConnList[-1]
+                    if len(row[wirelessConnPKeyIdx]) > 0: 
+                        wc.addPDictEntry(row[wirelessConnPKeyIdx], str(row[wirelessConnPValueIdx]))
 
             if flows:
                 if len(row[0]) > 0:
                     flowList.append(Flow(row))
-                elif len(row[flowGroupIdx]) > 0:
-                    flowList[-1].addGroup(row[flowGroupIdx])
+                elif :
+                    if len(row[flowGroupIdx]) > 0:
+                        flowList[-1].addGroup(row[flowGroupIdx])
+                    if len(row[flowPKeyIdx]) > 0:
+                        flowList[-1].addPDictEntry(row[flowPKeyIdx], str(row[flowPValueIdx]))
 
             continue
 

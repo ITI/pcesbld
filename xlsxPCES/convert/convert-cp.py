@@ -22,9 +22,13 @@ cpInstDict = {}
 cpMC = {}
 edgeMsg = {}
 
+# mcodes = {"processPckt":["default","processOp"], "finish":["default","finishOp"], "measure":["default","measure"], 
+#    "srvRsp":["default"], "srvReq":["default", "request","return"], "transfer":["default"], "authReq":["default"], 
+#    "bckgrndLd":[], "transfer":[], "streamsrc":[], "streamdst":[], "metadata":[]}
+
 mcodes = {"processPckt":["default","processOp"], "finish":["default","finishOp"], "measure":["default","measure"], 
     "srvRsp":["default"], "srvReq":["default", "request","return"], "transfer":["default"], "authReq":["default"], 
-    "bckgrndLd":[], "transfer":[], "streamsrc":[], "streamdst":[], "metadata":[]}
+    "bckgrndLd":[], "transfer":[], "metadata":[]}
 
 messages = {}
 classFuncs = {}
@@ -39,8 +43,10 @@ connectionList = []
 
 cmpptnDesc = {}
 
+#pcesFuncClasses = ('srvReq', 'srvRsp', 'measure', 'start', 'feed', 'finish', 'bckgrndLd', 
+#                        'processPckt', 'transfer', 'streamsrc', 'streamdst', 'metadata')
 pcesFuncClasses = ('srvReq', 'srvRsp', 'measure', 'start', 'feed', 'finish', 'bckgrndLd', 
-                        'processPckt', 'transfer', 'streamsrc', 'streamdst', 'metadata')
+                        'processPckt', 'transfer', 'metadata')
 TimingCodeFuncs = []
 
 strmSrcIdx = {}
@@ -88,17 +94,43 @@ MetaIdx['trace'] = 6
 MetaIdx['groups'] = 7
 
 initRowLen = {}
-initRowLen['srvReq'] = 14
-initRowLen['srvRsp'] = 10
-initRowLen['measure'] = 9
-initRowLen['start'] = 11
-initRowLen['feed'] = 9
-initRowLen['finish'] = 8
-initRowLen['processPckt'] = 12
-initRowLen['transfer'] = 11
-initRowLen['streamsrc'] = 21
-initRowLen['streamdst'] = 10
-initRowLen['metadata'] = 8
+initRowLen['srvReq'] = 15
+srvReqPKeyIdx = 13
+srvReqPValueIdx = 14
+
+initRowLen['srvRsp'] = 12
+srvReqPKeyIdx = 10
+srvReqPValueIdx = 11
+
+initRowLen['measure'] = 11
+msrPKeyIdx = 9
+msrPValueVIdx = 10
+
+initRowLen['start'] = 12
+srtPKeyIdx = 10
+srtPValueIdx = 11
+
+initRowLen['feed'] = 11
+feedPKeyIdx = 9 
+feedPValueIdx = 10
+
+initRowLen['finish'] = 10
+finishPKeyIdx = 8
+finishPValueIdx = 9
+
+initRowLen['processPckt'] = 13
+prcsPcktPKeyIdx = 11
+prcsPcktPValueIdx = 12
+
+initRowLen['transfer'] = 13
+trnsfrPKeyIdx = 11
+trnsfrPValueIdx = 12
+
+initRowLen['metadata'] = 10
+metaPKeyIdx = 8
+metaPValueIdx = 9 
+
+
 
 class FuncEdge:
     def __init__(self, cp, label, msgType):
@@ -360,11 +392,20 @@ class SrvReq:
         self.init['msg2msg'] = {} 
         self.init['groups'] = []
 
+        self.init['pdict'] = {}
+        if len(row[srvReqPKeyIdx]) > 0:
+            key = row[srvReqPKeyIdx]
+            value = row[srcReqPValueIdx] 
+            self.init['pdict'][key] = str(value) 
+
     def addGroup(self, groupName):
         if 'groups' not in self.init:
             self.init['groups'] = []
         if groupName not in self.init['groups']:
             self.init['groups'].append(groupName)
+
+    def addPDictEntry(key, value):
+
 
     def validate(self):
         if not validateFlag:
@@ -838,6 +879,7 @@ class Finish:
         self.init['data'] = str(self.init['data'])
         return self.init
 
+comment = '''
 class StreamSrc:
     def __init__(self, row):
         self.streamsrc = 'streamsrc'
@@ -1105,6 +1147,7 @@ class BckgrndLd:
             self.init['bckgrndrate'] = float(self.init['bckgrndrate'])
         self.init['trace'] = cnvrtBool(self.init['trace'])
         return self.init
+'''
 
 class ProcessPckt:
     def __init__(self, row):
@@ -1853,6 +1896,7 @@ def main():
                            initClassDict[cmpPtnName] = {}
                         initClassDict[cmpPtnName][funcLabel] = Finish(row)
 
+                comment = '''
                 elif className == 'streamsrc':
                         if cmpPtnName not in initClassDict:
                            initClassDict[cmpPtnName] = {}
@@ -1862,7 +1906,7 @@ def main():
                         if cmpPtnName not in initClassDict:
                            initClassDict[cmpPtnName] = {}
                         initClassDict[cmpPtnName][funcLabel] = StreamDst(row)
-
+                '''
                 elif className == 'metadata':
                     if cmpPtnName not in initClassDict:
                        initClassDict[cmpPtnName] = {}
