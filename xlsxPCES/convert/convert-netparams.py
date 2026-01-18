@@ -19,44 +19,99 @@ validateFlag = False
 
 netAttrbIdx = {}
 netParamIdx = {}
-netAttrb = ('name', 'groups', 'media', 'scale', '*')
-netParam  = ('latency', 'bandwidth', 'capacity', 'trace')
+netAttrbKeys = ('name', 'csv_groups', 'media', 'scale', '*')
+netParamKeys  = ('latency', 'bandwidth', 'capacity', 'trace')
+
 netParamLater = ('bacgrndBW', 'drop')
 
 
 switchAttrbIdx = {}
 switchParamIdx = {}
-switchAttrb = ('name', 'groups', 'model', '*')
-switchParam  = ('model', 'trace', 'func')
+switchAttrbKeys = ('name', 'csv_groups', 'model', '*')
+switchParamKeys  = ('trace', 'func')
+
+width = max(len(switchAttrbKeys)+len(switchParamKeys), len(netAttrbKeys)+len(netParamKeys))
+
 switchParamLater = ('buffer', 'simple', 'drop')
 
 routerAttrbIdx = {}
 routerParamIdx = {}
-routerAttrb = ('name', 'groups', 'model', '*')
-routerParam  = ('model', 'trace','func')
+routerAttrbKeys = ('name', 'csv_groups', 'model', '*')
+routerParamKeys  = ('trace','func')
 routerParamLater = ('buffer', 'simple', 'drop')
 
 endptAttrbIdx = {}
 endptParamIdx = {}
-endptAttrb = ('name', 'groups', 'model', '*')
-endptParam = ('model', 'interruptdelay', 'trace')
+endptAttrbKeys = ('name', 'csv_groups', 'model', '*')
+endptParamKeys = ('interrupt_delay', 'trace')
+
+width = max(width, len(routerAttrbKeys)+len(routerParamKeys), len(endptAttrbKeys)+len(endptParamKeys))
+
 endptParamLater = ('bckgrndrate', 'bckgrndsrv')
 
 intrfcAttrbIdx = {}
 intrfcParamIdx = {}
-intrfcAttrb = ('name', 'groups', 'devtype', 'devname', 'media', 'faces', '*')
-intrfcParam = ('latency', 'bandwidth', 'mtu', 'trace','detailedflow')
+intrfcAttrbKeys = ('name', 'csv_groups', 'intrfc_type', 'dev_type', 'dev_name', 'media', 'faces', '*')
+intrfcParamKeys = ('latency', 'bandwidth', 'mtu', 'trace','detailed_flow')
+
 intrfcParamLater = ('rsrvd','drop')
 
 flowAttrbIdx = {}
 flowParamIdx = {}
-flowAttrb = ('name', 'groups', 'srcdev', 'dstdev', '*')
-flowParam = ('reqrate', 'classid', 'elastic')
+flowAttrbKeys = ('name', 'csv_groups', 'src_dev', 'dst_dev', '*')
+flowParamKeys = ('req_rate', 'class_id', 'elastic')
+
+
+width = max(width, len(flowAttrbKeys)+len(flowParamKeys), len(intrfcAttrbKeys)+len(intrfcParamKeys))
 
 attrbDesc = {}
-
 devOpDict = {}
 devFuncDict = {}
+
+def cleanRow(row):
+    rtn = []
+    poundSeen = False
+    for r in row:
+        if r.startswith('#!') or poundSeen:
+            r = ''             
+        elif len(rtn) > 0 and r.startswith('#'):
+            poundSeen = True
+            r = '' 
+        rtn.append(r)
+
+    return rtn
+
+
+def rtnCell(row, idx, key):
+    if key in idx:
+        pieces = row[idx[key]].split(',')
+        for idx in range(0, len(pieces)):
+            pieces[idx] = pieces[idx].strip()
+            pieces[idx] = pieces[idx].replace(" ","_")
+
+        value = ','.join(pieces) 
+        return value
+
+    return ''
+
+def rtnCell(row, idx, key):
+    if key in idx:
+        value = row[idx[key]].replace(" ","_")
+        return value
+    return ''
+
+
+def findIdxes(row, keys, idxDict):
+    for idx in range(0, len(row)):
+        cell = row[idx].replace('#','')
+        cell = cell.strip()
+        cell = cell.replace(' ','_')
+        if len(cell) == 0:
+            continue
+        if not cell in keys:
+            continue
+
+        idxDict[cell] = idx
 
 def createIdx():
     for idx in range(0,len(netAttrb)):
@@ -120,26 +175,27 @@ class Network:
         self.param = {}
         self.groups = []
 
-        for idx in range(0, len(netAttrb)):
-            self.attrb[netAttrb[idx]] = row[idx]
+        for key in netAttrbIdx : 
+            self.attrb[key] = rtnCell(row, netAttrbIdx, key)
 
-        if len(self.attrb['*']):
+        for key in netParamKeys : 
+            self.param[key] = rtnCell(row, netParamIdx, key)
+
+        #for idx in range(0, len(netAttrb)):
+        #    self.attrb[netAttrb[idx]] = row[idx]
+
+        
+        if '*' in self.attrb and len(self.attrb['*']) > 0:
             self.attrb['*'] = cnvrtBool(self.attrb['*'])
             if self.attrb['*'] == 0:
                 self.attrb['*'] = ''
 
-        if len(self.attrb['groups']) > 0:
-            self.groups = self.attrb['groups'].split(',')
-
-        numAttrb = len(netAttrb)
-        for idx in range(0, len(netParam)):
-            self.param[netParam[idx]] = row[numAttrb+idx]
+        if 'csv_groups' in self.attrb and len(self.attrb['csv_groups']) > 0:
+            self.groups = self.attrb['csv_groups'].split(',')
 
     def repDict(self):
         rdList = []
-        for idx in range(0, len(netParam)):
-            paramName = netParam[idx]
-            paramValue = self.param[paramName]
+        for paramName, paramValue in self.param.items():
             numericValue = isNumeric(paramValue)
  
             if len(str(paramValue)) > 0:
@@ -154,9 +210,7 @@ class Network:
                     paramValue = cnvrtBool(paramValue)
 
                 rd = {'paramObj': 'Network', 'attributes': [], 'param': paramName, 'value': paramValue}
-                for jdx in range(0, len(netAttrb)):
-                    attrbName = netAttrb[jdx]
-                    attrbValue = self.attrb[attrbName]
+                for attrbName, attrbValue in self.attrb.items():
                     if len(attrbValue) > 0:
                         attrbDict = {'attrbname': attrbName, 'attrbvalue' : attrbValue}
                         rd['attributes'].append(attrbDict)
@@ -171,17 +225,17 @@ class Network:
         errs = []
         warnings = []
 
-        media = self.attrb['media']
-        scale = self.attrb['scale']
-        wildcard = self.attrb['*']
+        media = self.attrb['media'] if 'media' in self.attrb else ''
+        scale = self.attrb['scale'] if 'scale' in self.attrb else ''
+        wildcard = self.attrb['*']  if '*' in self.attrb else ''
 
-        trace = self.param['trace']
+        trace = self.param['trace'] if 'trace' in self.param else ''
         valid, msg = validateBool(trace)
         if not valid:
             msg = 'error: Network param lists non-Boolean representation '"{}"' for trace parameter'.format(trace)
             errs.append(msg)
         else:
-            self.param['trace'] = cnvrtBool(trace)
+            self.param['trace'] = cnvrtBool(trace) if 'trace' in self.param else ''
 
         if not validateFlag:
             return True, ""
@@ -229,8 +283,8 @@ class Network:
         if len(self.groups) > 0:
             groupsFound = {}
             for attrb in attrbList:
-                if len(attrb['groups']) > 0:
-                    for grp in attrb['groups']:
+                if len(attrb['csv_groups']) > 0:
+                    for grp in attrb['csv_groups']:
                         groupsFound[grp] = True
 
             # see if any group in self.group was not observed
@@ -274,32 +328,26 @@ class Switch:
         self.param = {}
         self.groups = []
  
-        for idx in range(0, len(switchAttrb)):
-            self.attrb[switchAttrb[idx]] = row[idx]
+        for key in switchAttrbIdx : 
+            self.attrb[key] = rtnCell(row, switchAttrbIdx, key)
 
-        if len(self.attrb['*']) > 0:
+        for key in switchParamKeys : 
+            self.param[key] = rtnCell(row, switchParamIdx, key)
+
+        if '*' in self.attrb and len(self.attrb['*']) > 0:
             self.attrb['*'] = cnvrtBool(self.attrb['*'])
             if self.attrb['*'] == 0:
                 self.attrb['*'] = '' 
   
-        if len(self.attrb['groups']) > 0:
-            self.groups = self.attrb['groups'].split(',')
-
-        numAttrb = len(switchAttrb)
-        for idx in range(0, len(switchParam)):
-            self.param[switchParam[idx]] = row[numAttrb+idx]
+        if 'csv_groups' in self.attrb and len(self.attrb['csv_groups']) > 0:
+            self.groups = self.attrb['csv_groups'].split(',')
 
     def repDict(self):
         rdList = []
-        for idx in range(0, len(switchParam)):
-            paramName = switchParam[idx]
-            paramValue = self.param[paramName]
-
+        for paramName, paramValue in self.param.items():
             if len(str(paramValue)) > 0:
                 rd = {'paramObj': 'Switch', 'attributes': [], 'param': paramName, 'value': paramValue}
-                for jdx in range(0, len(switchAttrb)):
-                    attrbName = switchAttrb[jdx]
-                    attrbValue = self.attrb[attrbName]
+                for attrbName, attrbValue in self.attrb.items():
                     if len(str(attrbValue)) > 0:
                         attrbDict = {'attrbname': attrbName, 'attrbvalue' : attrbValue}
                         rd['attributes'].append(attrbDict)
@@ -309,13 +357,10 @@ class Switch:
         return rdList
 
     def validate(self):
-        # switchAttrb = ('name', 'group', 'model', '*')
-        # switchParam  = ('model', 'trace', 'func')
- 
         errs = []
         warnings = []
 
-        trace = self.param['trace']
+        trace = self.param['trace'] if 'trace' in self.param else ''
         valid, msg = validateBool(trace)
         if not valid:
             msg = 'error: Switch param lists non-Boolean representation '"{}"' for trace parameter'.format(trace)
@@ -334,9 +379,9 @@ class Switch:
         #  - the switch entry lists a model parameter that is not found in the system model
         
         attrbList = attrbDesc['Switch']
-        switchName = self.attrb['name']
-        switchModel = self.attrb['model']
-        wildcard = self.attrb['*']
+        switchName = self.attrb['name'] if 'name' in self.attrb else ''
+        switchModel = self.attrb['model'] if 'model' in self.attrb else ''
+        wildcard = self.attrb['*'] if '*' in self.attrb else ''
 
         if (isinstance(wildcard, str) and len(wildcard) > 0) or isinstance(wildcard, int):
             valid, msg = validateBool(wildcard)
@@ -373,8 +418,8 @@ class Switch:
         if len(self.groups) > 0:
             groupsFound = {}
             for attrb in attrbList:
-                if len(attrb['groups']) > 0:
-                    for grp in attrb['groups']:
+                if len(attrb['csv_groups']) > 0:
+                    for grp in attrb['csv_groups']:
                         groupsFound[grp] = True
 
             # see if any group in self.group was not observed
@@ -384,7 +429,7 @@ class Switch:
                     warnings.append(msg)
 
         # check the legality of the switch parameters
-        modelParam = self.param['model']
+        modelParam = self.param['model'] if 'model' in self.param else ''
         if len(modelParam) > 0:
             modelFound = False
             for attrb in attrbList:
@@ -396,32 +441,6 @@ class Switch:
                 msg = 'error: Switch parameter list gives switch model "{}" not found in the system model'.format(modelParam)
                 errs.append(msg)
 
-        func = self.param['func']
-        if len(func) > 0:
-            # split function across ','
-            pieces = func.split(',')
-            if len(pieces) != 2:
-                msg = 'error: Switch function format is functionName,applicationCode'
-                errs.append(msg)
-            else:
-                funcName = pieces[0].strip()
-                funcApp  = pieces[1].strip()
-
-                # ensure that identified function is '*' or was specified in exectimes file
-                if funcName != '*' and funcName not in devFuncDict:
-                    msg = 'error: Switch function {} needs to appear in device function execution times list'.format(funcName)
-                    errs.append(msg)
-
-                elif funcName != '*' and switchModel not in devFuncDict[funcName]:
-                    msg = 'error: Switch function {} needs to appear in device function execution times list'.format(funcName)
-                    errs.append(msg)
-            
-                elif funcApp not in ('cross', 'interior', '*'):
-                    msg = 'error: Switch function application needs to be one of "{}"'.format('cross, interior, *')
-                    errs.append(msg)
-
-                self.param['func'] = funcName+','+funcApp
-                
         if len(warnings) > 0:
             for msg in warnings:
                 print_err(msg)
@@ -437,32 +456,26 @@ class Router:
         self.param = {}
         self.groups = []
  
-        for idx in range(0, len(routerAttrb)):
-            self.attrb[routerAttrb[idx]] = row[idx]
+        for key in routerAttrbIdx :
+            self.attrb[key] = rtnCell(row, routerAttrbIdx, key)
 
-        if len(self.attrb['*']) > 0:
+        for key in routerParamKeys :
+            self.param[key] = rtnCell(row, routerParamIdx, key)
+
+        if '*' in self.attrb and len(self.attrb['*']) > 0:
             self.attrb['*'] = cnvrtBool(self.attrb['*'])
             if self.attrb['*'] == 0:
                 self.attrb['*'] = ''
  
-        if len(self.attrb['groups']) > 0:
-            self.groups = self.attrb['groups'].split(',')
-
-        numAttrb = len(routerAttrb)
-        for idx in range(0, len(routerParam)):
-            self.param[routerParam[idx]] = row[numAttrb+idx]
+        if 'csv_groups' in self.attrb and len(self.attrb['csv_groups']) > 0:
+            self.groups = self.attrb['csv_groups'].split(',')
 
     def repDict(self):
         rdList = []
-        for idx in range(0, len(routerParam)):
-            paramName = routerParam[idx]
-            paramValue = self.param[paramName]
-
+        for paramName, paramValue in self.param.items():
             if len(str(paramValue)) > 0:
                 rd = {'paramObj': 'Router', 'attributes': [], 'param': paramName, 'value': paramValue}
-                for jdx in range(0, len(routerAttrb)):
-                    attrbName = routerAttrb[jdx]
-                    attrbValue = self.attrb[attrbName]
+                for attrbName, attrbValue in self.attrb.items():
                     if len(str(attrbValue)) > 0:
                         attrbDict = {'attrbname': attrbName, 'attrbvalue' : attrbValue}
                         rd['attributes'].append(attrbDict)
@@ -478,7 +491,7 @@ class Router:
         errs = []
         warnings = []
 
-        trace = self.param['trace']
+        trace = self.param['trace'] if 'trace' in self.param else ''
         valid, msg = validateBool(trace)
         if not valid:
             msg = 'error: Router param lists non-Boolean representation '"{}"' for trace parameter'.format(trace)
@@ -497,10 +510,9 @@ class Router:
         #  - the router entry lists a model parameter that is not found in the system model
         
         attrbList = attrbDesc['Router']
-        routerName = self.attrb['name']
-        routerModel = self.attrb['model']
-
-        wildcard = self.attrb['*']
+        routerName = self.attrb['name'] if 'name' in self.attrb else ''
+        routerModel = self.attrb['model'] if 'model' in self.attrb else ''
+        wildcard = self.attrb['*'] if '*' in self.attrb else ''
 
         if (isinstance(wildcard, str) and len(wildcard) > 0) or isinstance(wildcard, int):
             valid, msg = validateBool(wildcard)
@@ -530,6 +542,7 @@ class Router:
                 if attrb['model'] == routerModel:
                     modelFound = True
                     break
+
             if not modelFound:
                 msg = 'warning: Router attribute list gives router model "{}" not found in the system model'.format(routerModel)
                 warnings.append(msg)
@@ -537,8 +550,8 @@ class Router:
         if len(self.groups) > 0:
             groupsFound = {}
             for attrb in attrbList:
-                if len(attrb['groups']) > 0:
-                    for grp in attrb['groups']:
+                if len(attrb['csv_groups']) > 0:
+                    for grp in attrb['csv_groups']:
                         groupsFound[grp] = True
 
             # see if any group in self.group was not observed
@@ -548,7 +561,7 @@ class Router:
                     warnings.append(msg)
 
         # check the legality of the router parameters
-        modelParam = self.param['model']
+        modelParam = self.param['model'] if 'model' in self.param else ''
         if len(modelParam) > 0:
             modelFound = False
             for attrb in attrbList:
@@ -560,32 +573,6 @@ class Router:
                 msg = 'error: Router parameter list gives router model "{}" not found in the system model'.format(modelParam)
                 errs.append(msg)
 
-        func = self.param['func']
-        if len(func) > 0:
-            # split function across ','
-            pieces = func.split(',')
-            if len(pieces) != 2:
-                msg = 'error: Router function format is functionName,applicationCode'
-                errs.append(msg)
-            else:
-                funcName = pieces[0].strip()
-                funcApp  = pieces[1].strip()
-
-                # ensure that identified function is '*' or was specified in exectimes file
-                if funcName != '*' and funcName not in devFuncDict:
-                    msg = 'error: Router function {} needs to appear in device function execution times list'.format(funcName)
-                    errs.append(msg)
-
-                elif funcName != '*' and routerModel not in devFuncDict[funcName]:
-                    msg = 'error: Router function {} needs to appear in device function execution times list'.format(funcName)
-                    errs.append(msg)
-            
-                elif funcApp not in ('cross', 'interior', '*'):
-                    msg = 'error: Router function application needs to be one of "{}"'.format('cross, interior, *')
-                    errs.append(msg)
-
-                self.param['func'] = funcName+','+funcApp
-                
         if len(warnings) > 0:
             for msg in warnings:
                 print_err(msg)
@@ -600,32 +587,28 @@ class Endpoint:
         self.attrb = {}
         self.param = {}
         self.groups = []
- 
-        for idx in range(0, len(endptAttrb)):
-            self.attrb[endptAttrb[idx]] = row[idx]
 
-        if len(self.attrb['*']):
+        for key in endptAttrbIdx :
+            self.attrb[key] = rtnCell(row, endptAttrbIdx, key)
+
+        for key in endptParamKeys :
+            self.param[key] = rtnCell(row, endptParamIdx, key)
+
+        if '*' in self.attrb and len(self.attrb['*']):
             self.attrb['*'] = cnvrtBool(self.attrb['*'])
+
             if self.attrb['*'] == 0:
                 self.attrb['*'] = ''
  
-        if len(self.attrb['groups']) > 0:
-            self.groups = self.attrb['groups'].split(',')
-
-        numAttrb = len(endptAttrb)
-        for idx in range(0, len(endptParam)):
-            self.param[endptParam[idx]] = row[numAttrb+idx]
+        if 'csv_groups' in self.attrb and len(self.attrb['csv_groups']) > 0:
+            self.groups = self.attrb['csv_groups'].split(',')
 
     def repDict(self):
         rdList = []
-        for idx in range(0, len(endptParam)):
-            paramName = endptParam[idx]
-            paramValue = self.param[paramName]
+        for paramName, paramValue in self.params():
             if len(str(paramValue)) > 0:
                 rd = {'paramObj': 'Endpoint', 'attributes': [], 'param': paramName, 'value': paramValue}
-                for jdx in range(0, len(endptAttrb)):
-                    attrbName = endptAttrb[jdx]
-                    attrbValue = self.attrb[attrbName]
+                for attrbName, attrbValue in self.attrb.items():
                     if len(str(attrbValue)) > 0:
                         attrbDict = {'attrbname': attrbName, 'attrbvalue' : attrbValue}
                         rd['attributes'].append(attrbDict)
@@ -641,7 +624,7 @@ class Endpoint:
         errs = []
         warnings = []
 
-        trace = self.param['trace']
+        trace = self.param['trace'] if 'trace' in self.param else ''
         valid, msg = validateBool(trace)
         if not valid:
             msg = 'error: Router param lists non-Boolean representation '"{}"' for trace parameter'.format(trace)
@@ -661,10 +644,10 @@ class Endpoint:
         
         attrbList = attrbDesc['Endpoint']
 
-        endptName = self.attrb['name']
-        endptModel = self.attrb['model']
+        endptName = self.attrb['name'] if 'name' in self.attrb else ''
+        endptModel = self.attrb['model'] if 'model' in self.attrb else ''
 
-        wildcard = self.attrb['*']
+        wildcard = self.attrb['*'] if '*' in self.attrb else ''
 
         if (isinstance(wildcard, str) and len(wildcard) > 0) or isinstance(wildcard, int):
             valid, msg = validateBool(wildcard)
@@ -701,8 +684,8 @@ class Endpoint:
         if len(self.groups) > 0:
             groupsFound = {}
             for attrb in attrbList:
-                if len(attrb['groups']) > 0:
-                    for grp in attrb['groups']:
+                if len(attrb['csv_groups']) > 0:
+                    for grp in attrb['csv_groups']:
                         groupsFound[grp] = True
 
             # see if any group in self.group was not observed
@@ -712,7 +695,7 @@ class Endpoint:
                     warnings.append(msg)
 
         # check the legality of the endpt parameters
-        modelParam = self.param['model']
+        modelParam = self.param['model'] if 'model' in self.param else ''
         if len(modelParam) > 0:
             modelFound = False
             for attrb in attrbList:
@@ -725,12 +708,12 @@ class Endpoint:
                 errs.append(msg)
         
         try:
-            interrupt = float(self.param['interruptdelay'])
+            interrupt = float(self.param['interrupt_delay'])
             if interrupt < 0.0:
-                msg = 'error: Endpoint interruptdelay parameter ({}) needs to be non-negative (musecs)'.format(self.param['interruptdelay'])
+                msg = 'error: Endpoint interrupt_delay parameter ({}) needs to be non-negative (musecs)'.format(self.param['interruptdelay'])
                 errs.append(msg)
         except:
-                msg = 'error: Endpoint interruptdelay parameter ({}) needs to be non-negative (musecs)'.format(self.param['interruptdelay'])
+                msg = 'error: Endpoint interrupt_delay parameter ({}) needs to be non-negative (musecs)'.format(self.param['interrupt_delay'])
                 errs.append(msg)
         
         if len(warnings) > 0:
@@ -747,31 +730,24 @@ class Interface:
         self.attrb = {}
         self.param = {}
         self.groups = []
- 
-        for idx in range(0, len(intrfcAttrb)):
-            self.attrb[intrfcAttrb[idx]] = row[idx]
 
-        if len(self.attrb['*']):
+        for key in intrfcAttrbIdx :
+            self.attrb[key] = rtnCell(row, intrfcAttrbIdx, key)
+
+        for key in intrfcParamKeys :
+            self.param[key] = rtnCell(row, intrfcParamIdx, key)
+
+        if '*' in self.attrb and len(self.attrb['*']):
             self.attrb['*'] = cnvrtBool(self.attrb['*'])
             if self.attrb['*'] == 0:
                 self.attrb['*'] = ''
  
-        if len(self.attrb['groups']) > 0:
-            self.groups = self.attrb['groups'].split(',')
-
-        numAttrb = len(intrfcAttrb)
-        for idx in range(0, len(intrfcParam)):
-            try:
-                self.param[intrfcParam[idx]] = row[numAttrb+idx]
-            except:
-                print('idx:{},len(intrfcParam):{},numAttrb+idx:{}, len(row):{}'.format(idx,len(intrfcParam),numAttrb+idx,len(row)))
-                exit()
+        if 'csv_groups' in self.attrb and len(self.attrb['csv_groups']) > 0:
+            self.groups = self.attrb['csv_groups'].split(',')
 
     def repDict(self):
         rdList = []
-        for idx in range(0, len(intrfcParam)):
-            paramName = intrfcParam[idx]
-            paramValue = self.param[paramName]
+        for paramName, paramValue in self.param.items():
             numericValue = isNumeric(paramValue)
 
             if len(str(paramValue)) > 0:
@@ -782,13 +758,11 @@ class Interface:
                     if paramName in ('mtu'):
                         paramValue = int(mtu)
 
-                if paramName in ('trace', 'detailedflow'):
+                if paramName in ('trace', 'detailed_flow'):
                     paramValue = cnvrtBool(paramValue)
  
                 rd = {'paramObj': 'Interface', 'attributes': [], 'param': paramName, 'value': paramValue}
-                for jdx in range(0, len(intrfcAttrb)):
-                    attrbName = intrfcAttrb[jdx]
-                    attrbValue = self.attrb[attrbName]
+                for attrbName, attrbValue in self.attrb.items(): 
                     if len(str(attrbValue)) > 0:
                         attrbDict = {'attrbname': attrbName, 'attrbvalue' : attrbValue}
                         rd['attributes'].append(attrbDict)
@@ -798,12 +772,10 @@ class Interface:
         return rdList
 
     def validate(self):
-        # intrfcAttrb = ('name', 'group', 'devtype', 'devname', 'media', 'faces', '*')
-        # intrfcParm  = ('latency', 'bandwidth', 'mtu', 'trace', 'detailedflow')
         errs = []
         warnings = []
 
-        trace = self.param['trace']
+        trace = self.param['trace'] if 'trace' in self.param else ''
         valid, msg = validateBool(trace)
         if not valid:
             msg = 'error: Interface param lists non-Boolean representation '"{}"' for trace parameter'.format(trace)
@@ -811,27 +783,27 @@ class Interface:
         else:
             self.param['trace'] = cnvrtBool(trace)
 
-        detailedflow = self.param['detailedflow']
+        detailedflow = self.param['detailed_flow'] if 'detailed_flow' in self.param else ''
         valid, msg = validateBool(detailedflow)
         if not valid:
             msg = 'error: Interface param lists non-Boolean representation '"{}"' for detailed flow parameter'.format(trace)
             errs.append(msg)
         else:
-            self.param['detailedflow'] = cnvrtBool(detailedflow)
+            self.param['detailed_flow'] = cnvrtBool(detailedflow)
 
         if not validateFlag:
             return True, ""
 
-        devtype = self.attrb['devtype']
-        devname = self.attrb['devname']
-        media = self.attrb['media']
-        faces = self.attrb['faces']
-        wildcard = self.attrb['*']
+        intrfctype = self.attrb['intrfc_type'] if 'intrfc_type' in self.attrb else ''
+        devtype = self.attrb['dev_type'] if 'dev_type' in self.attrb else ''
+        devname = self.attrb['dev_name'] if 'dev_name' in self.attrb else ''
+        media = self.attrb['media'] if 'media' in self.attrb else ''
+        faces = self.attrb['faces'] if 'faces' in self.attrb else ''
+        wildcard = self.attrb['*'] if '*' in self.attrb else ''
 
         # warn if 
         #  - the intrfc entry lists a intrfc name not found in the attributes list
         #  - the intrfc entry lists a group not found in the attributes list
-        #  - the intrfc entry lists a device name not found in the attributes list
         # generate an error if
         #  - latency or bandwidth are not non-negative reals
         #  - trace is not a boolean
@@ -851,8 +823,8 @@ class Interface:
             msg = 'error: Interface attribute list give unrecognized media type "{}"'.format(media)
             errs.append(msg)
 
-        attrbList = attrbDesc['Interface']
-        intrfcName = self.attrb['name']
+        attrbList  = attrbDesc['Interface']
+        intrfcName = self.attrb['name'] if 'name' in self.attrb else ''
 
         if len(intrfcName) > 0:
             nameFound = False
@@ -864,11 +836,22 @@ class Interface:
                 msg = 'warning: Interface attribute list gives intrfc name "{}" not found in the system model'.format(intrfcName)
                 warnings.append(msg)
 
+        if len(intrfctype) > 0:
+            typeFound = False
+            for attrb in attrbList:
+                if attrb['intrfc_type'] == intrfcType:
+                    typeFound = True
+                    break
+
+            if not typeFound:
+                msg = f"warning: Interface attribute list gives intrfc type {intrfcType} not found in the system model"
+                warnings.append(msg)
+
         if len(self.groups) > 0:
             groupsFound = {}
             for attrb in attrbList:
-                if len(attrb['groups']) > 0:
-                    for grp in attrb['groups']:
+                if len(attrb['csv_groups']) > 0:
+                    for grp in attrb['csv_groups']:
                         groupsFound[grp] = True
 
             # see if any group in self.group was not observed
@@ -897,7 +880,6 @@ class Interface:
                 msg = 'warning: Interface attribute list gives network name "{}" the no system interface faces'.format(faces)
                 warnings.append(msg)
 
-
         # check the legality of the intrfcwork parameters
         testParams = ('latency', 'bandwidth')
         for param in testParams:
@@ -917,7 +899,7 @@ class Interface:
                 msg = 'error: Interface param lists non-floating point "{}"'.format(param)
                 errs.append(msg)
 
-        mtu = self.param['mtu']
+        mtu = self.param['mtu'] if 'mtu' in self.param else ''
         if len(mtu) > 0:
             if not mtu.isdigit():
                 msg = 'Interface parameter specifies MTU value "{}" which is not an integer'.format(mtu)
@@ -942,26 +924,25 @@ class Flow:
         self.param = {}
         self.groups = []
 
-        for idx in range(0, len(flowAttrb)):
-            self.attrb[flowAttrb[idx]] = row[idx]
+        for key in flowAttrbIdx :
+            self.attrb[key] = rtnCell(row, flowAttrbIdx, key)
 
-        if len(self.attrb['*']) > 0:
+        for key in flowParamKeys :
+            self.param[key] = rtnCell(row, flowParamIdx, key)
+
+        if '*' in self.attrb and len(self.attrb['*']) > 0:
             self.attrb['*'] = cnvrtBool(self.attrb['*'])
             if self.attrb['*'] == 0:
                 self.attrb['*'] = ''
 
-        if len(self.attrb['groups']) > 0:
-            self.groups = self.attrb['groups'].split(',')
+        if 'csv_groups' in self.attrb and len(self.attrb['csv_groups']) > 0:
+            self.groups = self.attrb['csv_groups'].split(',')
 
-        numAttrb = len(flowAttrb)
-        for idx in range(0, len(flowParam)):
-            self.param[flowParam[idx]] = row[numAttrb+idx]
-
-        self.param['elastic'] = cnvrtBool(self.param['elastic'])
+        self.param['elastic'] = cnvrtBool(self.param['elastic']) if 'elastic' in self.param else ''
 
     def validate(self):
         msgs = []
-        if len(self.param['elastic']) > 0:
+        if 'elastic' in self.param and len(self.param['elastic']) > 0:
             elastic = self.param['elastic']
             valid, msg = validateBool(elastic)
             if not valid:
@@ -973,10 +954,10 @@ class Flow:
             if not validateFlag:
                 return True, ""
 
-        attrbList = attrbDesc['Flow']
-        srcdev    = self.attrb['srcdev']
+        attrbList = attrbDesc['Flow'] 
+        srcdev    = self.attrb['src_dev'] if 'src_dev' in self.attrb else ''
 
-        wildcard = self.attrb['*']
+        wildcard = self.attrb['*'] if '*' in self.attrb else ''
 
         if (isinstance(wildcard, str) and len(wildcard) > 0) or isinstance(wildcard, int): 
             valid, msg = validateBool(wildcard)
@@ -1010,22 +991,22 @@ class Flow:
                 msg = 'warning: flow attribute list gives dstdev name "{}" not found in the system model'.format(dstdev)
                 warnings.append(msg)
 
-        if len(self.param['reqrate']) > 0:
+        if 'req_rate' in self.param and len(self.param['req_rate']) > 0:
             if not self.param['reqrate'].isnumeric():
-                msg = 'error: flow param list give non numeric request rate "{}"'.format(self.param['reqrate'])
+                msg = 'error: flow param list give non numeric request rate "{}"'.format(self.param['req_rate'])
                 msgs.append(msg) 
             else:
-                reqrate = float(self.param['reqrate'])
+                reqrate = float(self.param['req_rate'])
                 if reqrate < 0.0:
-                    msg = 'error: flow param list give non numeric request rate "{}"'.format(self.param['reqrate'])
+                    msg = 'error: flow param list give non numeric request rate "{}"'.format(self.param['req_rate'])
                     msgs.append(msg) 
 
-        if len(self.param['classid']) > 0:
-            if not self.param['classid'].isdigit():
-                msg = 'error: flow param list give non integer class id "{}"'.format(self.param['classid'])
+        if 'class_id' in self.param and len(self.param['class_id']) > 0:
+            if not self.param['class_id'].isdigit():
+                msg = 'error: flow param list give non integer class id "{}"'.format(self.param['class_id'])
                 msgs.append(msg) 
             else:
-                classid = int(self.param['reqrate'])
+                classid = int(self.param['class_id'])
                 if classid < 0:
                     msg = 'error: flow param list give negative class id "{}"'.format(classid)
                     msgs.append(msg) 
@@ -1037,14 +1018,10 @@ class Flow:
 
     def repDict(self):
         rdList = []
-        for idx in range(0, len(flowParam)):
-            paramName = flowParam[idx]
-            paramValue = self.param[paramName]
+        for paramName, paramValue in self.param.items():
             if len(str(paramValue)) > 0:
                 rd = {'paramObj': 'Flow', 'attributes': [], 'param': paramName, 'value': paramValue}
-                for jdx in range(0, len(flowAttrb)):
-                    attrbName = flowAttrb[jdx]
-                    attrbValue = self.attrb[attrbName]
+                for attrbName, attrbValue in self.attrb.items():
                     if len(attrbValue) > 0:
                         attrbDict = {'attrbname': attrbName, 'attrbvalue' : attrbValue}
                         rd['attributes'].append(attrbDict)
@@ -1245,11 +1222,7 @@ def main():
     yamlDir = args.yamlDir
     descDir = args.descDir
 
-    if args.validate is False:
-        validateFlag = False
-    else:
-        validateFlag = True
-
+    validateFlag = args.validate
 
     # make sure we have access to these directories
     test_dirs = (csvDir, yamlDir, descDir)
@@ -1309,7 +1282,7 @@ def main():
                     devOpDict[actionName] = {}
                 devOpDict[actionName][actionDict['model']] = True
 
-    createIdx()
+    #createIdx()
 
     network = False
     switch = False
@@ -1318,7 +1291,6 @@ def main():
     interface = False 
     
     msgs = []
-    maxCols = 12
     with open(csv_input_file, newline='') as rf:
         csvrdr = csv.reader(rf)
         for raw in csvrdr:
@@ -1335,42 +1307,47 @@ def main():
             if unnamed(row):
                 continue
 
-            row = cleanRow(row, maxCols)
+            row = row[:width]
+            row = cleanRow(row)
 
             matchCode = "None"
             rowTypes = ('Network', 'Switch', 'Router', 'Endpoint', 'Interface', 'Flows') 
             for rowtype in rowTypes:
                 if row[0].find(rowtype) > -1:
                     matchCode = rowtype 
+                    break
            
             if matchCode == "Network": 
                     network = True
-                    maxCols = 9
                     switch = False
                     router  = False
                     endpoint = False
                     interface = False 
                     flows = False
+                    transition = True
+                    maxCol = len(netAttrbKeys)+len(netParamKeys)
                     continue
 
             elif matchCode == "Switch": 
                     network = False
                     switch = True
-                    maxCols = 8
+                    maxCol = len(switchAttrbKeys)+len(switchParamKeys)
                     router  = False
                     endpoint = False
                     interface = False 
                     flows = False
+                    transition = True 
                     continue
 
             elif matchCode == "Router": 
                     network = False
                     switch = False
                     router  = True
-                    maxCols = 8
+                    maxCol = len(routerAttrbKeys)+len(routerParamKeys)
                     endpoint = False
                     interface = False 
                     flows = False
+                    transition = True 
                     continue
 
             elif matchCode == "Endpoint": 
@@ -1378,9 +1355,10 @@ def main():
                     switch = False
                     router  = False
                     endpoint = True
-                    maxCols = 7
+                    maxCol = len(endptAttrbKeys)+len(endptParamKeys)
                     interface = False 
                     flows = False
+                    transition = True 
                     continue
 
             elif matchCode == "Interface": 
@@ -1389,8 +1367,9 @@ def main():
                     router  = False
                     endpoint = False
                     interface = True
-                    maxCols = 12
+                    maxCol = len(intrfcAttrbKeys)+len(intrfcParamKeys)
                     flows = False
+                    transition = True 
                     continue
 
             elif matchCode == "Flows": 
@@ -1400,36 +1379,72 @@ def main():
                     endpoint = False
                     interface = False
                     flows = True
-                    maxCols = 8
+                    transition = True 
+                    maxCol = len(flowAttrbKeys)+len(flowParamKeys)
                     continue
 
-
-            row = row[:maxCols]
+            row = row[:maxCol]
 
             if network:
+                if transition:
+                    findIdxes(row, netAttrbKeys, netAttrbIdx)
+                    findIdxes(row, netParamKeys, netParamIdx)
+                    transition = False
+                    continue
+
                 networkList.append(Network(row))
                 continue
 
             if switch:
+                if transition:
+                    findIdxes(row, switchAttrbKeys, switchAttrbIdx)
+                    findIdxes(row, switchParamKeys, switchParamIdx)
+                    transition = False
+                    continue
+
                 switchList.append(Switch(row))
                 continue
 
 
             if router:
+                if transition:
+                    findIdxes(row, routerAttrbKeys, routerAttrbIdx)
+                    findIdxes(row, routerParamKeys, routerParamIdx)
+                    transition = False
+                    continue
+
                 routerList.append(Router(row))
                 continue
 
 
             if endpoint:
+                if transition:
+                    findIdxes(row, endptAttrbKeys, endptAttrbIdx)
+                    findIdxes(row, endptParamKeys, endptParamIdx)
+                    transition = False
+                    continue
+
                 endptList.append(Endpoint(row))
                 continue
 
 
             if interface:
+                if transition:
+                    findIdxes(row, intrfcAttrbKeys, intrfcAttrbIdx)
+                    findIdxes(row, intrfcParamKeys, intrfcParamIdx)
+                    transition = False
+                    continue
+
                 intrfcList.append(Interface(row))
                 continue
 
             if flows:
+                if transition:
+                    findIdxes(row, flowAttrbKeys, flowAttrbIdx)
+                    findIdxes(row, flowParamKeys, flowParamIdx)
+                    transition = False
+                    continue
+
                 flowList.append(Flow(row))
                 continue
 
@@ -1489,26 +1504,6 @@ def main():
     expDict = {'expname': topoName, 'parameters': statements}
     with open(exp_output_file, 'w') as wf:
         yaml.dump(expDict, wf, default_flow_style=False)
-
-def cleanRow(row, mxc):
-    rtn = []
-    commented = False
-    for r in row:
-        if r.startswith('#!'):
-            r = ''                     
-            commented = True
-        elif len(rtn) > 0 and r.startswith('#'):
-            commented = True
-            break
-
-        rtn.append(r)
-
-    residual = mxc-len(rtn)
-    if not commented and residual > 0 :
-        for idx in range(0,residual):
-            rtn.append('')
-
-    return rtn
 
 def isNumeric(v):
     if isinstance(v,int) or isinstance(v,float):

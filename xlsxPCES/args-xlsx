@@ -1,6 +1,6 @@
 -working ./working
--name exampleName
--xlsx examples/as_topo.xlsx
+-name as_test 
+-xlsx examples/as_test.xlsx
 -convertDir ./convert
 -csvDir ./csvDir
 -yamlDir ./yamlDir 

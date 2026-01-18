@@ -7,15 +7,66 @@ import json
 import argparse
 
 # globals
-cryptoOps = ('encrypt', 'decrypt', 'hash', 'sign')
-cryptoAlgs = ('aes', 'rc6')
-cryptoModes = ('ECB', 'CBC', 'CFB', 'OFB', 'CTR', 'XTS')
-cryptoAEModes = ('CCM', 'GCM', 'CWC', 'EAX', 'IAPM', 'OCB')
-
 expNameIdx = 0
 variableName = []
 
-sheetNames = ('topo', 'cp', 'exec', 'mapping', 'netParams', 'ipmap')
+sheetNames = ('topo', 'cp', 'exec', 'mapping', 'netParams', 'ipmap', 'routes')
+
+exprKeys = ('name')
+exprReq  = ('name')
+exprIdx  = {}
+
+
+def cleanRow(row):
+    rtn = []
+    poundSeen = False
+    for r in row:
+        if r.startswith('#!') or poundSeen:
+            r = ''             
+        elif len(rtn) > 0 and r.startswith('#'):
+            poundSeen = True
+            r = '' 
+        rtn.append(r)
+
+    return rtn
+
+def rtnCell(row, idx, req, key):
+    if key in idx:
+        pieces = row[idx[key]].split(',')
+        for idx in range(0, len(pieces)):
+            pieces[idx] = pieces[idx].strip()
+            pieces[idx] = pieces[idx].replace(" ","_")
+
+        value = ','.join(pieces) 
+
+        if key in req and len(value) == 0:
+            print(f"missing required value in cell {key}")
+            exit(1)
+        return value
+
+    return ''
+
+def findIdxes(row, keys, idxDict, required):
+    for idx in range(0, len(row)):
+        cell = row[idx].replace('#','')
+        cell = cell.strip()
+        cell = cell.replace(' ','_')
+        if len(cell) == 0:
+            continue
+        if not cell in keys:
+            continue
+
+        idxDict[cell] = idx
+
+    # check that all columns required are present
+    missing = False
+    for req in required:
+        if req not in required:
+            print(f"required column {req} not found in label column")
+            missing = True
+    if missing:
+        exit(1) 
+
 
 def cnvrtBool(v):
     if isinstance(v,int) and (v==0 or v==1):
@@ -31,7 +82,7 @@ def cnvrtBool(v):
 
 class ExperimentEntry:
     def __init__(self, row):
-        self.name = row[expNameIdx]
+        self.name = rtnCell(row, exprIdx, exprReq, 'name')
         self.variableDict = {}
         for idx in range(1,len(variableName)+1):
             self.variableDict[ variableName[idx-1] ] = cnvrtBool("".join(row[idx].split()))
@@ -200,6 +251,7 @@ def main():
 
     experiments = []
 
+    transition = False
     with open(csv_input_file, newline='') as rf:
         csvrdr = csv.reader(rf)
         for raw in csvrdr:
@@ -218,26 +270,32 @@ def main():
                 break
 
             if row[0] == 'Experiments':
+                transition = True
                 continue 
 
-            variablesRow = (row[0].find('###') > -1) or (row[0].find('name') > -1)
+            if transition:
+                findIdxes(row, exprKeys, exprIdx, exprReq)
+                variablesRow = (len(rtnCell(row, exprIdx, exprReq, 'name')) > 0)
+                transition = False
 
-            if variablesRow:
-                for idx in range(1, len(row)):
-                    if len(row[idx]) > 0:
-                        variableName.append("".join(row[idx].split()))
-                    else:
-                        break
+                if variablesRow:
+                    for idx in range(1, len(row)):
+                        if len(row[idx]) > 0:
+                            variableName.append("".join(row[idx].split()))
+                        else:
+                            break
 
-                maxCols = len(variableName)+1
-
-                continue
+                    maxCols = len(variableName)+1
+                    continue
 
             if comment(row[0]):
                 continue
   
             if maxCols > 0:
                 row = row[:maxCols]            
+            
+            if len(row[0]) == 0:
+                continue
 
             experiments.append(ExperimentEntry(row))
             continue
@@ -291,17 +349,6 @@ def main():
  
     with open(experiment_output_file, 'w') as wf:
         yaml.dump(expList, wf, default_flow_style=False)
-
-def cleanRow(row):
-    rtn = []
-    for r in row:
-        if r.startswith('#!'):
-            r = ''                     
-        elif len(rtn) > 0 and r.startswith('#'):
-            break
-        rtn.append(r)
-
-    return rtn
 
 if __name__ == "__main__":
 	main()

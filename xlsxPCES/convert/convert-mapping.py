@@ -23,16 +23,9 @@ cmpptnNames = []
 
 funcDescDict = {}
 
-cpuNameIdx = 0
-cpuModelIdx = 1
-cpuCoresIdx = 2
-cpuAccelNameIdx = 3
-cpuAccelModelIdx = 4
-
-mappingCmpPtnIdx = 1
-mappingFuncIdx = 2
-mappingEndptIdx = 3
-mappingPriIdx = 4
+mappingIdx = {}
+mappingKeys = ('cmpptn', 'label', 'endpoint', 'priority')
+mappingReq  = ('cmpptn', 'label', 'endpoint')
 
 endpoints = False
 mapping = False
@@ -40,12 +33,67 @@ mapping = False
 def print_err(*a) : 
     print(*a, file=sys.stderr)
 
+def cleanRow(row):
+    rtn = []
+    poundSeen = False
+    for r in row:
+        if r.startswith('#!') or poundSeen:
+            r = ''             
+        elif len(rtn) > 0 and r.startswith('#'):
+            poundSeen = True
+            r = '' 
+        rtn.append(r)
+
+    return rtn
+
+
+def rtnCell(row, idx, req, key):
+    firstCell = "".join(row[0].split())
+    checkFirst = len(firstCell)>0
+    if key in idx:
+        pieces = row[idx[key]].split(',')
+        for idx in range(0, len(pieces)):
+            pieces[idx] = pieces[idx].strip()
+            pieces[idx] = pieces[idx].replace(" ","_")
+
+        value = ','.join(pieces) 
+
+        if checkFirst and key in req and len(value) == 0:
+            print(f"missing required value in cell {key}")
+            exit(1)
+        return value
+
+    return ''
+
+def findIdxes(row, keys, idxDict, required):
+    for idx in range(0, len(row)):
+        cell = row[idx].replace('#','')
+        cell = cell.strip()
+        cell = cell.replace(' ','_')
+        if len(cell) == 0:
+            continue
+        if not cell in keys:
+            print(f"cell label {row[idx]} not recognized")
+            continue
+        idxDict[cell] = idx
+
+    # check that all columns required are present
+    missing = False
+    for req in required:
+        if req not in required:
+            print(f"required column {req} not found in label column")
+            missing = True
+    if missing:
+        exit(1) 
+
+
 class Mapping():
     def __init__(self, row):
-        self.cmpptn = row[0]
-        self.label  = row[1]
-        self.cpu = row[2]
-        self.pri = row[3]
+        self.cmpptn = rtnCell(row, mappingIdx, mappingReq, 'cmpptn')
+        self.label  = rtnCell(row, mappingIdx, mappingReq, 'label')
+        self.cpu = rtnCell(row, mappingIdx, mappingReq, 'endpoint')
+        self.pri = rtnCell(row, mappingIdx, mappingReq, 'priority')
+
         cpFunc.append((self.cmpptn, self.label))
   
     def validate(self):
@@ -77,6 +125,7 @@ class Mapping():
                 cpuName = self.cpu
  
             msg = 'expected endpoint device {} to be expressed in topology description'.format(cpuName)
+
             msgs.append(msg)
             bypass = True
         else:
@@ -96,16 +145,11 @@ class Mapping():
             # the device model is in variable 'model'. Get the list
             # of op codes for this function as exported by the topo portion
             selfKey = (self.cmpptn, self.label) 
-            
             if (selfKey in cmpptnFuncPairs):
-                opsFromTopo = cmpptnFuncPairs[selfKey]
-                            
-                # check each of these against the ops from Exec to see if present
-                for op in opsFromTopo: 
-
-                    # NB come back to this to do a better job
+                opListFromTopo = cmpptnFuncPairs[selfKey]
+                for op in opListFromTopo:
                     if op.find('$') > -1:
-                        continue
+                            continue
                     if not op in opsFromExec: 
                         cmpptnName = '(empty)'
                         if len(self.cmpptn) > 0:
@@ -118,7 +162,6 @@ class Mapping():
                         cpuName = '(empty)'
                         if len(self.cpu) > 0:
                             cpuName = self.cpu
-
                         msg = 'expected operation {} for ({},{}) to be func exec table associated with model to which endpoint {} is attached, missing from {}'.format(op, cmpptnName, labelName, cpuName, opsFromExec)
                         msgs.append(msg)
 
@@ -249,7 +292,7 @@ def main():
     # cpuOps[{CPU, Switch, Accel, Router}+"-"+model] -> [ops for that type of device]
     parser.add_argument(u'-cpuOpsDescIn', metavar = u'input file of cpu Desc types', dest=u'cpuOpsDesc_input', required=True)
 
-    # input file of list of (cmpptn, func, timingcode)
+    # input file of list of (cmpptn, func, timing)
     parser.add_argument(u'-tcDesc', metavar = u'input file of timing code information', dest=u'tcDesc_input', required=True)
 
     # output file of mapping table
@@ -272,10 +315,7 @@ def main():
     yamlDir = args.yamlDir
     descDir = args.descDir
 
-    if args.validate is None:
-        validateFlag = False
-    else:
-        validateFlag = True
+    validateFlag = args.validate
 
     # make sure we have access to these directories
     test_dirs = (csvDir, yamlDir, descDir)
@@ -331,14 +371,13 @@ def main():
 
     if tcDesc_input_file is not None:
         with open(tcDesc_input_file,'r') as rf:
-            tcList = json.load(rf)
-            for tc in tcList:
-                fcList = []
-                for _, fc in tc['timingcode'].items():
-                    fcList.append(fc)
-                cmpptnFuncPairs[(tc['cmpptn'], tc['label'])] = fcList
+            tcDict = json.load(rf)
+            for tc in tcDict['Timings']:
+                cmpptnFuncPairs[(tc['cmpptn'], tc['label'])] = tc['timing']
 
+    width = len(mappingKeys)
     msgs = []
+    transition = False
     with open(csv_input_file, newline='') as rf:
         csvrdr = csv.reader(rf)
         for raw in csvrdr:
@@ -355,8 +394,7 @@ def main():
             if unnamed(row):
                 continue
 
-
-            row = row[:4]
+            row = row[:width]
 
             row = cleanRow(row)
 
@@ -369,11 +407,16 @@ def main():
 
             if matchCode == "Mapping":
                     mapping = True
+                    transition = True
                     continue
 
             if mapping:
+                if transition:
+                    findIdxes(row, mappingKeys, mappingIdx, mappingReq)
+                    transition = False
+                    continue
+
                 mappingList.append(Mapping(row))
-                continue
 
     # validate that the mappings declared are unique
     valid, msg = validateUniqueness()
@@ -420,17 +463,6 @@ def main():
 
     with open(map_output_file, 'w') as wf:
         yaml.dump(mapDict, wf)
-
-def cleanRow(row):
-    rtn = []
-    for r in row:
-        if r.startswith('#!'):
-            r = ''                     
-        elif len(rtn) > 0 and r.startswith('#'):
-            break
-        rtn.append(r)
-
-    return rtn
 
 if __name__ == '__main__':
     main()

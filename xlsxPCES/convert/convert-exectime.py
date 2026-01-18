@@ -7,28 +7,54 @@ import json
 import argparse
 
 # globals
-cryptoOps = ('encrypt', 'decrypt', 'hash', 'sign')
-cryptoAlgs = ('aes', 'rc6')
-cryptoModes = ('ECB', 'CBC', 'CFB', 'OFB', 'CTR', 'XTS')
-cryptoAEModes = ('CCM', 'GCM', 'CWC', 'EAX', 'IAPM', 'OCB')
-
 validateFlag = False
-
-operationIdx = 1
-modelIdx = 0
-pcktLenIdx = 2
-execTimeIdx = 3
-
-funcmodelIdx = 0
-funcoperationIdx = 1
-funcpcktLenIdx = 2
-funcexecTimeIdx = 3
-
-bndwdthIdx = 4
 
 execTimeList = []
 devOpTimeList = []
 functionList = []
+
+
+CPUIdx = {}
+CPUKeys = ('model', 'operation', 'pckt_len', 'exec_time', 'fixed')
+CPUReq = ('model', 'operation', 'pckt_len', 'exec_time')
+
+AccelIdx = {}
+AccelKeys = ('model', 'operation', 'pckt_len', 'exec_time', 'fixed')
+AccelReq = ('model', 'operation', 'pckt_len', 'exec_time')
+
+RouterIdx = {}
+RouterKeys = ('model', 'operation', 'pckt_len', 'exec_time', 'bandwidth', 'fixed')
+RouterReq = ('model', 'operation', 'pckt_len', 'exec_time', 'bandwidth')
+
+SwitchIdx = {}
+SwitchKeys = ('model', 'operation', 'pckt_len', 'exec_time', 'bandwidth', 'fixed')
+SwitchReq = ('model', 'operation', 'pckt_len', 'exec_time', 'bandwidth')
+
+FuncIdx = {}
+FuncKeys = ('model', 'operation', 'pckt_len', 'exec_time', 'fixed')
+FuncReq = ('model', 'operation', 'pckt_len', 'exec_time')
+
+width = max(len(CPUKeys), len(AccelKeys), len(RouterKeys), len(SwitchKeys), len(FuncKeys))
+
+def cnvrtBool(v):
+    if isinstance(v, int) and (v==0 or v==1):
+        return v
+
+    if isinstance(v, str) and v.startswith('@'):
+        return v
+
+    if isinstance(v, str) and v.startswith('$'):
+        return v
+
+    if isinstance(v, str) and len(v) == 0:
+        return 0
+
+    if v in ('TRUE','True','true','T','t','yes','Yes','y','Y'):
+        return 1
+    if v in ('FALSE','False','false','F','f','no','N','No','n'):
+        return 0
+
+    return v 
 
 def varFloatScale(v,s):
     v = v.replace(' ','')
@@ -38,12 +64,20 @@ def varFloatScale(v,s):
 
 class ExecTimeEntry:
     def __init__(self, ptype, row):
-        self.ptype = ptype                      # cpu or accelerator
-        self.model = row[modelIdx]
-        self.op = row[operationIdx]
-        self.pcktLen = row[pcktLenIdx]
-        self.execTime = row[execTimeIdx]
-    
+        self.ptype = ptype           # cpu or accelerator
+        if ptype == 'Accelerator':
+            dx = AccelIdx
+            dr = AccelReq
+        elif ptype == 'CPU':
+            dx = CPUIdx
+            dr = CPUReq
+
+        self.model = rtnCell(row, dx, dr, 'model')
+        self.op = rtnCell(row, dx, dr, 'operation')
+        self.pcktLen = rtnCell(row, dx, dr, 'pckt_len')
+        self.execTime = rtnCell(row, dx, dr, 'exec_time')
+        self.fixed = rtnCell(row, dx, dr, 'fixed')
+ 
     def validate(self):
         if not validateFlag:
             return True, ""
@@ -74,10 +108,12 @@ class ExecTimeEntry:
         return True, "" 
 
     def repDict(self):
-        rd = {'identifier': self.op, 'cpumodel': self.model, 'pcktlen': self.pcktLen, 'exectime': self.execTime, 'param':""}
+
+        rd = {'identifier': self.op, 'cpumodel': self.model, 'pcktlen': self.pcktLen, \
+            'exectime': self.execTime, 'fixed': cnvrtBool(self.fixed)}
+
         if self.pcktLen.find('($') == -1:
             rd['pcktlen'] = int(self.pcktLen)
-
         if self.execTime.find(')') == -1:
             rd['exectime'] = float(self.execTime)/1e6
         else:
@@ -90,12 +126,20 @@ devOps = ('route','switch')
 class DevOpTimeEntry:
     def __init__(self, devtype, row):
         self.devtype = devtype                      # model 
-        self.model = row[modelIdx]
-        self.devop = row[operationIdx]
-        self.op = self.devop
-        self.pcktLen = row[pcktLenIdx]
-        self.execTime = row[execTimeIdx]
-        self.bndwdth  = row[bndwdthIdx]
+        if devtype == 'Router':
+            dx = RouterIdx
+            dr = RouterReq
+        else:
+            dx = SwitchIdx
+            dr = SwitchReq
+
+        self.model = rtnCell(row, dx, dr, 'model')
+        self.devop = rtnCell(row, dx, dr, 'operation')
+        self.op    = self.devop
+        self.pcktLen = rtnCell(row, dx, dr, 'pckt_len')
+        self.execTime = rtnCell(row, dx, dr, 'exec_time')
+        self.bndwdth = rtnCell(row, dx, dr, 'bandwidth')
+        self.fixed = rtnCell(row, dx, dr, 'fixed')
 
     def validate(self):
         if not validateFlag:
@@ -125,11 +169,9 @@ class DevOpTimeEntry:
         try:
             tstflt = float(self.bndwdth)
             if tstflt < 0.0:
-                pdb.set_trace()
                 msg = 'devOpTime bandwidth {} required to be positive real'.format(self.bndwdth)
                 msgs.append(msg)
         except:
-            pdb.set_trace()
             msg = 'devOpTime bandwidth {} required to be positive real'.format(self.bndwdth)
             msgs.append(msg)
 
@@ -138,8 +180,8 @@ class DevOpTimeEntry:
         return True, "" 
 
     def repDict(self):
-        rd = {'devop': self.devop, 'model': self.model, 'pcktlen': int(self.pcktLen), 
-            'bndwdth': self.bndwdth, 'param':"", 'devfunc':""}
+        rd = {'devop': self.devop, 'model': self.model, 'pcktlen': int(self.pcktLen), 'devtype': self.devtype,
+            'bndwdth': self.bndwdth, 'param':"", 'devfunc':"", 'fixed': cnvrtBool( self.fixed ) }
 
         if self.execTime.find(')') == -1:
             rd['exectime'] = float(self.execTime)/1e6
@@ -153,13 +195,16 @@ class DevOpTimeEntry:
 
 class FunctionEntry:
     def __init__(self, devtype, row):
-        self.devtype = devtype                      # model 
-        self.model = row[funcmodelIdx]
-        self.devfunc  = row[funcoperationIdx]
-        self.op = self.devfunc
-        self.pcktLen = row[funcpcktLenIdx]
-        self.execTime = row[funcexecTimeIdx]
+        self.devtype = devtype
+        fx = FuncIdx
+        fr = FuncReq
+        self.model = rtnCell(row, fx, fr, 'model')
+        self.devop = rtnCell(row, fx, fr, 'operation')
+        self.devfunc = ""
+        self.pcktLen = rtnCell(row, fx, fr, 'pckt_len')
+        self.execTime = rtnCell(row, fx, fr, 'exec_time')
         self.bndwdth  = 0.0
+        self.fixed = rtnCell(row, fx, fr, 'fixed')
 
     def validate(self):
         if not validateFlag:
@@ -170,10 +215,10 @@ class FunctionEntry:
             msg = 'devOpTime table packet length {} required to be positive integer'.format(self.pcktLen)
             msgs.append(msg)
 
-        if len(self.model) == 0 and len(self.devfunc) > 0:
-            msg = 'expected device function {} to be assigned to non-empty device name'.format(self.devfunc)
+        if len(self.model) == 0 and len(self.devop) > 0:
+            msg = 'expected device operation {} to be assigned to non-empty device name'.format(self.devop)
             msgs.append(msg)
-        elif len(self.model) == 0 and len(self.devfunc) == 0:
+        elif len(self.model) == 0 and len(self.devop) == 0:
             msg = 'expected operation and processor on device op time line with pcktLen {} and execution time {}'.format(self.pcktLen, self.execTime)
             msgs.append(msg)
 
@@ -191,8 +236,8 @@ class FunctionEntry:
         return True, "" 
 
     def repDict(self):
-        rd = {'devfunc': self.devfunc, 'model': self.model, 'pcktlen': int(self.pcktLen), 
-            'bndwdth': 0.0, 'param':"", 'devop':""} 
+        rd = {'devfunc': self.devop, 'devtype': self.devtype, 'model': self.model, 'pcktlen': int(self.pcktLen), 
+            'bndwdth': 0.0, 'param':"", 'devop':'', 'fixed': cnvrtBool(self.fixed)} 
 
         if self.execTime.find(')') == -1:
             rd['exectime'] = float(self.execTime)/1e6
@@ -222,14 +267,57 @@ def unnamed(row):
 
 def cleanRow(row):
     rtn = []
+    poundSeen = False
     for r in row:
-        if r.startswith('#!'):
-            r = ''                     
+        if r.startswith('#!') or poundSeen:
+            r = ''             
         elif len(rtn) > 0 and r.startswith('#'):
-            break
+            poundSeen = True
+            r = '' 
         rtn.append(r)
 
     return rtn
+
+def rtnCell(row, idx, req, key):
+    firstCell = "".join(row[0].split())
+    checkFirst = len(firstCell)>0
+    if key in idx:
+        pieces = row[idx[key]].split(',')
+        for idx in range(0, len(pieces)):
+            pieces[idx] = pieces[idx].strip()
+            pieces[idx] = pieces[idx].replace(" ","_")
+
+        value = ','.join(pieces) 
+
+        if checkFirst and key in req and len(value) == 0:
+            print(f"missing required value in cell {key}")
+            exit(1)
+        return value
+
+    return ''
+
+def findIdxes(row, keys, idxDict, required, skipFirst):
+    firstCell = 1 if skipFirst else 0
+
+    for idx in range(firstCell, len(row)):
+        cell = row[idx].replace('#','')
+        cell = cell.strip()
+        cell = cell.replace(' ','_')
+        if len(cell) == 0:
+            continue
+        if not cell in keys:
+            print(f"cell label {row[idx]} not recognized")
+            continue
+        idxDict[cell] = idx
+
+    # check that all columns required are present
+    missing = False
+    for req in required:
+        if req not in required:
+            print(f"required column {req} not found in label column")
+            missing = True
+    if missing:
+        exit(1) 
 
 
 def print_err(*a):
@@ -316,11 +404,7 @@ def main():
     yamlDir = args.yamlDir
     descDir = args.descDir
 
-    if args.validate is False:
-        validateFlag = False
-    else:
-        validateFlag = True
-
+    validateFlag = args.validate
 
     # make sure we have access to these directories
     test_dirs = (csvDir, yamlDir, descDir)
@@ -348,6 +432,12 @@ def main():
     cpu_ops_output_file = os.path.join(descDir, args.cpuOpsDesc_output)
     dev_model_output_file = os.path.join(descDir, args.modelDesc_output)
 
+    intrfc_desc_input_file = os.path.join(descDir, 'intrfcDesc.json')
+
+    # see whether interface description file exists, and if not, clear the file name
+    if not os.path.isfile(intrfc_desc_input_file):
+        intrfc_desc_input_file = ""
+
     sysname = args.name
 
     if not os.path.isfile(csv_input_file):
@@ -355,6 +445,7 @@ def main():
         exit(0)
 
     msgs = []
+    transition = False
     with open(csv_input_file, newline='') as rf:
         csvrdr = csv.reader(rf)
         for raw in csvrdr:
@@ -362,6 +453,8 @@ def main():
             for v in raw:
                 #row.append(''.join(v.split()))
                 row.append(v.strip())
+
+            row = row[:width+1]
 
             if comment(row[0]):
                 continue
@@ -376,29 +469,32 @@ def main():
 
             if row[0].find("CPU") > -1 and row[0].find('Entries') > 0:
                 cpuEntries = True
-                maxCols = 4
+                maxCols = len(CPUKeys)
                 accelEntries = False
                 routerEntries = False
                 switchEntries = False
                 functionEntries = False
+                transition = True
                 continue
                
             if row[0].find("Accel") > -1 and row[0].find('Entries') > 0:
                 cpuEntries = False
                 accelEntries = True
-                maxCols = 4
+                maxCols = len(AccelKeys)
                 routerEntries = False
                 switchEntries = False
                 functionEntries = False
+                transition = True
                 continue
                
             if row[0].find("Router") > -1 and row[0].find('Entries') > 0:
                 cpuEntries = False
                 accelEntries = False
                 routerEntries = True
-                maxCols = 5
+                maxCols = len(RouterKeys)
                 switchEntries = False
                 functionEntries = False
+                transition = True
                 continue
                
             if row[0].find("Switch") > -1 and row[0].find('Entries') > 0:
@@ -407,7 +503,8 @@ def main():
                 routerEntries = False
                 switchEntries = True
                 functionEntries = False
-                maxCols = 5
+                maxCols = len(SwitchKeys)
+                transition = True
                 continue
 
             if row[0].find("Function") > -1: 
@@ -416,29 +513,58 @@ def main():
                 routerEntries = False
                 switchEntries = False
                 functionEntries = True
-                maxCols = 4
+                maxCols = len(FuncKeys)
+                transition = True
                 continue
 
-            row = row[:maxCols]
-
             if cpuEntries: 
+                if len(row[0]) > 0 and transition:
+                    findIdxes(row, CPUKeys, CPUIdx, CPUReq, False)
+                    transition = False
+                    continue
+
+                row = row[:maxCols+1]
                 execTimeList.append(ExecTimeEntry('CPU', row))
                 continue
 
             if accelEntries: 
+                if len(row[0]) > 0 and transition:
+                    findIdxes(row, AccelKeys, AccelIdx, AccelReq, False)
+                    transition = False
+                    continue
+
+                row = row[:maxCols+1]
                 execTimeList.append(ExecTimeEntry('Accelerator', row))
                 continue
 
             if routerEntries:
+                if len(row[0]) > 0 and transition:
+                    findIdxes(row, RouterKeys, RouterIdx, RouterReq, False)
+                    transition = False
+                    continue
+
+                row = row[:maxCols+1]
                 devOpTimeList.append(DevOpTimeEntry('Router', row))
                 continue
 
             if switchEntries:
+                if len(row[0]) > 0 and transition:
+                    findIdxes(row, SwitchKeys, SwitchIdx, SwitchReq, False)
+                    transition = False
+                    continue
+
+                row = row[:maxCols+1]
                 devOpTimeList.append(DevOpTimeEntry('Switch', row))
                 continue
 
             if functionEntries:
-                functionList.append(FunctionEntry('Function', row))
+                if len(row[0]) > 0 and transition:
+                    findIdxes(row, FuncKeys, FuncIdx, FuncReq, False)
+                    transition = False
+                    continue
+
+                row = row[:maxCols+1]
+                functionList.append(FunctionEntry('function', row))
                 continue
 
     for entry in execTimeList:
@@ -495,6 +621,7 @@ def main():
         if entry.op not in modelDict[entry.ptype][entry.model]:
             modelDict[entry.ptype][entry.model].append(entry.op)
 
+
     tableDict = {'listname' : sysname, 'times': timesByOp }
     with open(func_exec_output_file, 'w') as wf:
         yaml.dump(tableDict, wf, default_flow_style=False)
@@ -512,17 +639,49 @@ def main():
         if entry.model not in opsByModel:
             opsByModel[entry.model] = []
 
-        if entry.op not in timesByOp:
-            timesByOp[entry.op] = []
+        if entry.devop not in timesByOp:
+            timesByOp[entry.devop] = []
 
-        timesByOp[entry.op].append( entry.repDict() )
+        timesByOp[entry.devop].append( entry.repDict() )
 
-        if entry.devtype != 'Function' and entry.model not in modelDict[entry.devtype]:
+        if entry.devtype != 'function' and entry.model not in modelDict[entry.devtype]:
             modelDict[entry.devtype][entry.model] = [] 
 
-        if entry.devtype != 'Function' and entry.op not in modelDict[entry.devtype][entry.model]:      
-            modelDict[entry.devtype][entry.model].append(entry.op) 
+        if entry.devtype != 'function' and entry.devop not in modelDict[entry.devtype][entry.model]:      
+            modelDict[entry.devtype][entry.model].append(entry.devop) 
 
+    # if there are ingress or egress functions associated with interfaces be sure
+    # that they are represented in the timesByOp table
+    if len(intrfc_desc_input_file) > 0:
+        with open(intrfc_desc_input_file,"r") as rf:
+            intrfcDescList = json.load(rf)
+
+        # intrfcDescList is a list of dictionaries with keys:
+        #  name, device, groups, devtype media, faces, funcs
+        #
+        msgs = []
+        for intrfcDict in intrfcDescList:
+            if not 'funcs' in intrfcDict:
+                continue
+            for funcName in intrfcDict['funcs']:
+                if not funcName in timesByOp:
+                    msgs.append(f"interface function {funcName} not represented in function times")
+                else:
+                    found = False 
+                    for opTimeRec in timesByOp[funcName]:
+                        if opTimeRec['model'] == intrfcDict['model']: 
+                            found = True
+                            break
+                        
+                    if not found: 
+                        msgs.append(f"interface function {funcName} device type {intrfcDict['devtype']} not represented in function times")
+
+        if len(msgs) > 0:
+            for msg in msgs:
+                print(msg)
+
+            exit(1)
+ 
     tableDict = {'listname': sysname, 'times': timesByOp }
     with open(dev_exec_output_file, 'w') as wf:
         yaml.dump(tableDict, wf, default_flow_style=False)

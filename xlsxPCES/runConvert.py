@@ -71,6 +71,14 @@ def convert_xlsx_to_csv(xlsx_file):
             wf.write(",,,,,,")
         sheetNames.append('ipmap')
 
+    # if routes is not in xls.sheet_names we create an empty csv file for it
+    if 'routes' not in xls.sheet_names:
+        routes_name = os.path.join(templateDir, "routes-sheet.csv")
+        with open(routes_name,'w') as wf:
+            wf.write("Unnamed: 0,Unnamed: 1,Unnamed: 2,Unnamed: 3,Unnamed: 4,Unnamed: 5,Unnamed: 6")
+            wf.write(",,,,,,")
+        sheetNames.append('ipmap')
+
 def main():
     global workingDir, csvDir, templateDir, script_present, yamlDir, descDir, convertDir, argsDir 
 
@@ -144,8 +152,8 @@ def main():
     templateDir = commonDict['templateDir']
     workingDir = commonDict['workingDir']
 
-    fileTypes = ('cp', 'topo', 'mapping', 'ipmap', 'netparams', 'exectime', 'experiments')
-    optional = ('experiments','ipmap')
+    fileTypes = ('cp', 'topo', 'mapping', 'ipmap', 'netparams', 'routes', 'exectime', 'experiments')
+    optional = ('experiments','ipmap', 'routes')
 
     # make sure that the scripts expected for conversion are present
     
@@ -287,9 +295,22 @@ def main():
                                     valueStr = value
                                     line = line.replace(strSymbol, valueStr)
                                     continue
+
+                                strSymbol = 'STR('+symbol+')'
+                                if line.find(strSymbol) > -1:
+                                    #valueStr = '"'+value+'"'
+                                    valueStr = value
+                                    line = line.replace(symbol, value)
+                                    continue
+                                
                                 intSymbol = 'int('+symbol+')'
                                 if line.find(intSymbol) > -1:
                                     line = line.replace(intSymbol, str(value))
+                                    continue
+ 
+                                intSymbol = 'INT('+symbol+')'
+                                if line.find(intSymbol) > -1:
+                                    line = line.replace(symbol, str(value))
                                     continue
  
                                 boolSymbol = 'bool('+symbol+')'
@@ -297,9 +318,19 @@ def main():
                                     line = line.replace(boolSymbol, str(boolRep(value)))
                                     continue
  
+                                boolSymbol = 'BOOL('+symbol+')'
+                                if line.find(boolSymbol) > -1:
+                                    line = line.replace(symbol, str(boolRep(value)))
+                                    continue
+ 
                                 floatSymbol = 'float('+symbol+')'
                                 if line.find(floatSymbol) > -1:
                                     line = line.replace(floatSymbol, str(value))
+                                    continue
+ 
+                                floatSymbol = 'FLOAT('+symbol+')'
+                                if line.find(floatSymbol) > -1:
+                                    line = line.replace(symbol, value)
                                     continue
  
                         wf.write(line)
@@ -331,7 +362,8 @@ def main():
         # we broad-brush the conversions 
         transformations = [("convert-exectime.py", "exectime"), ("convert-topo.py", "topo"), 
             ("convert-ipmap.py", "ipmap"), ("convert-cp.py", "cp"),
-            ("convert-mapping.py", "mapping"), ("convert-netparams.py", "netparams")]
+            ("convert-mapping.py", "mapping"), ("convert-routes.py", "routes"), 
+            ("convert-netparams.py", "netparams")]
 
         for scriptName, sheet in transformations:
             if sheet in sheetNames:
@@ -346,7 +378,8 @@ def main():
     # transformations w/o experiment sheet
     transformations = [("convert-exectime.py", "exectime"), ("convert-topo.py", "topo"), ("convert-cp.py", "cp"),
         ("convert-mapping.py", "mapping"), ("convert-ipmap.py", "ipmap"), 
-        ("convert-netparams.py", "netparams"), ("convert-experiments.py", "experiments")]
+        ("convert-netparams.py", "netparams"), ("convert-routes.py", "routes"),
+        ("convert-experiments.py", "experiments")]
 
     # do 'em all
     print("Transform csv files with symbols to yaml files with symbols")

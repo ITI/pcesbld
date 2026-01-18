@@ -5,6 +5,7 @@ import json
 import sys
 import os
 import argparse
+import copy
 
 
 # Globals
@@ -13,8 +14,11 @@ switchList  = []
 routerList  = []
 endptList   = []
 intrfcList  = []
-wiredConnList = []
-wirelessConnList = []
+intrfcTypeList = []
+intrfcTypeDict = {}
+knownIntrfcs= {}
+
+connectionsList = []
 flowList = []
 
 switchNames = {}
@@ -23,58 +27,38 @@ endptNames = {}
 networkNames = {}
 devNames = {}
 
+devType = {}
+
 validateFlag = False
 
 devDesc = []
 
-netNameIdx = 0
-netScaleIdx = 1
-netMediaIdx = 2
-netSwitchIdx = 3
-netEndptIdx = 4
-netRouterIdx = 5
-netGroupIdx = 6
-netPKeyIdx = 7
-netPValueIdx = 8
+netIdx = {}
+netKeys = ('name','netscale','media_type','switches','endpoints','routers','groups','param')
+netReq = ('name','media_type')
 
-devNameIdx = 0
-devModelIdx = 1
-devGroupIdx = 2
-devPeerIdx = 3
-devFacesIdx = 4
-devOpSrcIdx = 5
-devOpIdx = 6
-devPKeyIdx = 7
-devPValueIdx = 8
+switchIdx = {}
+routerIdx = {}
+devKeys = ('name','model','groups','param', 'dev_op')
+routerReq = ('name','model')
+switchReq = ('name','model')
+devReq  = ('name','model')
 
+endptIdx = {}
+endptKeys = ('name','model','cores','groups','accel','param')
+endptReq = ('name','model')
 
-endptNameIdx = 0
-endptModelIdx = 1
-endptCoreIdx = 2
-endptGroupIdx = 3
-endptAccelNameIdx = 4
-endptAccelModelIdx = 5
-endptPeerIdx = 6
-endptNetworkIdx = 7
-endptPKeyIdx = 8
-endptPValueIdx = 9
+intrfcIdx = {}
+intrfcKeys = ('type','ingress_func','egress_func','param')
+intrfcReq = ('type')
 
-flowNameIdx = 0
-flowSrcIdx = 1
-flowDstIdx = 2
-flowModeIdx = 3
-flowReqRateIdx = 4
-flowFrameSizeIdx = 5
-flowGroupIdx = 6
-flowPKeyIdx = 7
-flowPValueIdx = 8
+flowIdx = {}
+flowKeys = ('name','src_endpt','dst_endpt','mode','req_rate','framesize','groups','param')
+flowReq = ('name','src_endpt', 'dst_endpt','mode','req_rate','framesize')
 
-wiredConnPKeyIdx = 3
-wiredConnPValueIdx = 4
-
-wirelessDirectedIdx = 3
-wirelessConnPKeyIdx = 4
-wirelessConnPValueIdx = 5
+connIdx = {}
+connKeys = ('device_1','intrfc_1','device_2','intrfc_2','directed','network','bidirectional')
+connReq = ('device_1', 'intrfc_1','device_2','intrfc_2','directed','network','bidirectional')
 
 networks = False
 switches = False
@@ -84,19 +68,63 @@ connections = False
 
 modelDict = {}
 
+devNetworks = {'switch':{}, 'router': {}, 'endpt':{} }
+
+
+def findIdxes(row, keys, idxDict, required, skipFirst):
+    firstCell = 1 if skipFirst else 0
+
+    for idx in range(firstCell, len(row)):
+        cell = row[idx].replace('#','')
+        cell = cell.strip()
+        cell = cell.replace(' ','_')
+        if len(cell) == 0:
+            continue
+        if not cell in keys:
+            print(f"cell label {row[idx]} not recognized")
+            continue
+        idxDict[cell] = idx
+
+    # check that all columns required are present
+    missing = False
+    for req in required:
+        if req not in required:
+            print(f"required column {req} not found in label column")
+            missing = True
+    if missing:
+        exit(1) 
+
+def cleanCell(cell):
+    pieces = cell.split(',')
+    for idx in range(0, len(pieces)):
+        p = pieces[idx].strip()
+        p = p.replace(' ','_')
+        pieces[idx] = p
+    return ','.join(pieces)
+
+
+def rtnCell(row, idx, req, key):
+    firstCell = "".join(row[0].split())
+    checkFirst = len(firstCell)>0
+    if key in idx:
+        value = cleanCell(row[idx[key]])
+        if checkFirst and key in req and len(value) == 0:
+            print(f"missing required value in cell {key}")
+            exit(1)
+        return value
+
+    return ''
+
 class Network:
     def __init__(self, row): 
-        self.name = row[netNameIdx]
-        self.netscale = row[netScaleIdx]
-        self.mediatype = row[netMediaIdx]
+        self.name = rtnCell(row, netIdx, netReq, 'name')
+        self.netscale = rtnCell(row, netIdx, netReq, 'netscale')
+        self.mediatype = rtnCell(row, netIdx, netReq, 'media_type')
         self.switches = []
         self.routers = []
         self.endpts  = []
         self.groups = []
-        self.pdict = {}
-
-        if len( row[netPKeyIdx] ) > 0:
-            self.pdict[ row[netPKeyIdx] ] = str(row[netPValueIdx])
+        self.param = [] 
 
         networkNames[self.name] = self
 
@@ -113,24 +141,26 @@ class Network:
             self.routers.append(routerName)
 
     def addGroup(self, groupName):
+        groupName = cleanCell(groupName)
         if groupName not in self.groups:
             self.groups.append(groupName)
 
-    def addPDictEntry(self, pdictKey, pdictValue):
-        if pdictKey not in self.pdict:
-            self.pdict[pdictKey] = pdictValue
+    def addParam(self, param):
+        param = cleanCell(param) 
+        if param not in self.param:
+            self.param.append(param)
 
     def validate(self):
         if not validateFlag:
             return True, ""
 
         msgs = []
-        if self.netscale not in ('LAN','WAN','T3','T2','T1'):
+        if len(self.netscale) and self.netscale not in ('LAN','WAN','T3','T2','T1'):
             msg = "network {} netscale '{}' not found in expected list".format(self.name, self.netscale)
             msgs.append(msg)
 
         if self.mediatype not in ('wired','wireless'):
-            msg = "network {} mediatype '{}' not found in expected list".format(self.name, self.mediatype)
+            msg = "network {} media_type '{}' not found in expected list".format(self.name, self.mediatype)
             msgs.append(msg)
 
         for swtch in self.switches:
@@ -155,12 +185,7 @@ class Network:
 
     def repDict(self):
         rd = {'name': self.name, 'groups': self.groups, 'netscale': self.netscale, 'mediatype': self.mediatype,
-                  'endpts': self.endpts, 'switches': self.switches, 'routers': self.routers}
-
-        if len(self.pdict) > 0:
-            rd['pdict'] = self.pdict
-        }
-
+                  'endpts': self.endpts, 'switches': self.switches, 'routers': self.routers, 'param': self.param}
         return rd
 
     def attrbDict(self):
@@ -169,74 +194,45 @@ class Network:
 
 class Switch:
     def __init__(self, row): 
-        self.name = row[devNameIdx]
-        self.model = row[devModelIdx]
+        global devType
+        self.name = rtnCell(row, switchIdx, switchReq, 'name')
+        self.model = rtnCell(row, switchIdx, switchReq, 'model')
+        self.devType = 'Switch'
         self.groups = []
-        self.peers = []
         self.faces = []
         self.intrfcs = []
+        self.param = []
+        self.dev_op = []
+
         self.netRef = {}
-        self.wirelessIntrfc = {}
-        self.pdict = {}
 
-        if len( row[devPKeyIdx] ) > 0:
-            self.pdict[ row[devPKeyIdx] ] = str(row[devPValueIdx])
-
+        devType[self.model] = 'Switch'
+        
         switchNames[self.name] = self 
         devNames[self.name] = self
 
-        if len(self.faces) > 0:
-            for netName in self.faces:
-                if netName in networkNames:
-                    self.createWirelessIntrfc(netName)
-
-    def createWirelessIntrfc(self, netName):
-
-        if netName in self.wirelessIntrfc:
-            return self.wirelessIntrfc[netName]
-
-        intrfc = {}
-        intrfc['name'] = 'intrfc@'+self.name+'->'+netName
-        intrfc['groups'] = []
-        intrfc['device'] = self.name
-        intrfc['carry'] = []
-        intrfc['wireless'] = []
-        intrfc['cable'] = ""
-        intrfc['faces'] = netName 
-        intrfc['mediatype'] = 'wireless'
-        intrfc['devtype'] = 'Switch'
-
-        self.addIntrfc(intrfc)
-        intrfcList.append(intrfc)  
-        self.wirelessIntrfc[netName] = intrfc
-        return intrfc
-
     def addGroup(self, groupName):
+        groupName = cleanCell(groupName)
         if groupName not in self.groups:
             self.groups.append(groupName)
 
-    def addPeer(self, peerName):
-        if peerName not in self.peers:
-            self.peers.append(peerName)
+    def addNetwork(self, faces):
+        faces = "".join(faces.split())
+        if faces not in self.faces:
+            self.faces.append(faces)
 
-    def addNetwork(self, netName):
-        if netName not in self.faces:
-            self.faces.append(netName)
+    def addIntrfc(self, intrfc):
+        self.intrfcs.append(intrfc)
 
-        net = networkNames[netName]
+    def addDevOp(self, dev_op_code):
+        dev_op_code = cleanCell(dev_op_code)
+        if dev_op_code not in self.dev_op:
+            self.dev_op.append(dev_op_code)
 
-        # when we add a wireless network we create a wireless interface for that network
-        if net.mediatype == 'wireless':
-            self.wirelessIntrfc[netName] = self.createWirelessIntrfc(netName)
-
-
-    def addIntrfc(self, intrfcDict):
-        self.intrfcs.append(intrfcDict)
-
-    def addPDictEntry(self, pdictKey, pdictValue):
-        if pdictKey not in self.pdict:
-            self.pdict[pdictKey] = pdictValue
-
+    def addParam(self, param):
+        param = cleanCell(param) 
+        if param not in self.param:
+            self.param.append(param)
 
     def validate(self):
         if not validateFlag:
@@ -251,14 +247,19 @@ class Switch:
             msg = 'switch {} model {} not recognized from timing file'.format(self.name, self.model)
             msgs.append(msg)
 
-        for peer in self.peers:
-            if not validDev(peer):
-                msg = 'switch {} declares unrecognized peer {}'.format(self.name, peer)
-                msgs.append(msg)
+        for code in self.faces:
+            if code.find(',') > 0:
+                netName, intrfcType = code.split(',')
+            else:
+                netName = code
+                intrfcType = ''
 
-        for net in self.faces:
             if net not in networkNames:
                 msg = 'switch {} declares facing unknown network {}'.format(self.name, net)
+                msgs.append(msg)
+
+            if len(intrfcType) > 0 and intrfcType not in intrfcTypeDict:
+                msg = f"switch {self.name} declares using unknown interface type {intrfcType}"
                 msgs.append(msg)
 
         if len(msgs) > 0:
@@ -267,12 +268,8 @@ class Switch:
         return True, ""
 
     def repDict(self):
-        rd = {'name': self.name, 'groups': self.groups, 'model': self.model, 'interfaces': self.intrfcs}
-
-        if len(self.pdict) > 0:
-            rd['pdict'] = self.pdict
-        }
-
+        rd = {'name': self.name, 'groups': self.groups, 'model': self.model, 'interfaces': self.intrfcs, \
+            'param': self.param, 'dev_op': self.dev_op}
         return rd
 
     def attrbDict(self):
@@ -281,41 +278,45 @@ class Switch:
 
 class Router:
     def __init__(self, row): 
-        self.name = row[devNameIdx]
-        self.model = row[devModelIdx]
-
+        global devType
+        self.name = rtnCell(row, routerIdx, routerReq, 'name')
+        self.model = rtnCell(row, routerIdx, routerReq, 'model')
+        self.devType = 'Router'
         self.groups = []
-        self.peers = []
         self.faces = []
         self.intrfcs = []
+        self.dev_op = []
+        self.param = []
+        
         self.netRef = {}
-        self.pdict = {}
-
-        if len( row[devPKeyIdx] ) > 0:
-            self.pdict[ row[devPKeyIdx] ] = str(row[devPValueIdx])
-
-
+        
         routerNames[self.name] = self
         devNames[self.name] = self
 
+        devType[self.model] = 'Router'
+
     def addGroup(self, groupName):
+        groupName = cleanCell(groupName)
         if groupName not in self.groups:
             self.groups.append(groupName)
 
-    def addPeer(self, peerName):
-        if peerName not in self.peers:
-            self.peers.append(peerName)
+    def addIntrfc(self, intrfc):
+        self.intrfcs.append(intrfc)
 
-    def addNetwork(self, netName):
-        if netName not in self.faces:
-            self.faces.append(netName)
+    def addNetwork(self, faces):
+        faces = "".join(faces.split())
+        if faces not in self.faces:
+            self.faces.append(faces)
 
-    def addIntrfc(self, intrfcDict):
-        self.intrfcs.append(intrfcDict)
+    def addParam(self, param):
+        param = cleanCell(param) 
+        if param not in self.param:
+            self.param.append(param)
 
-    def addPDictEntry(self, pdictKey, pdictValue):
-        if pdictKey not in self.pdict:
-            self.pdict[pdictKey] = pdictValue
+    def addDevOp(self, dev_op_code):
+        dev_op_code = cleanCell(dev_op_code)
+        if dev_op_code not in self.dev_op:
+            self.dev_op.append(dev_op_code)
 
     def validate(self):
         if not validateFlag:
@@ -328,16 +329,22 @@ class Router:
         if len(modelDict) > 0 and len(self.model) > 0 and self.model not in modelDict['Router']:
             msg = 'router {} model {} not recognized from devDesc file'.format(self.name, self.model)
 
-        for peer in self.peers:
-            if not validDev(peer):
-                msg = 'router {} declares unrecognized peer {}'.format(self.name, peer)
-                msgs.append(msg)
-
-        for net in self.faces:
+        for faces in self.faces:
+            if faces.find(',') > -1:
+                net, intrfcType = faces.split(',')
+            else:
+                net = faces
+                intrfcType = ''
+            net = "".join(net.split())
+ 
             if net not in networkNames:
                 msg = 'router {} declares facing unknown network {}'.format(self.name, net)
                 msgs.append(msg)
-        
+       
+            if len(intrfcType) > 0 and not intrfcType in intrfcTypeDict:
+                msg = f"router {self.name} declares using interface with unknown type {intrfcType}"
+                msgs.append(msg)
+ 
         if len(msgs) > 0:
             return False, '\n'.join(msgs)
 
@@ -345,11 +352,7 @@ class Router:
 
     def repDict(self):
         rd = {'name': self.name, 'groups': self.groups, 'model': self.model, 
-            'interfaces': self.intrfcs}
-
-        if len(self.pdict) > 0:
-            rd['pdict'] = self.pdict
-        }
+            'interfaces': self.intrfcs, 'param': self.param, 'dev_op': self.dev_op}
 
         return rd
 
@@ -359,45 +362,45 @@ class Router:
 
 class Endpt:
     def __init__(self, row): 
-        self.name = row[devNameIdx]
-        self.model = row[devModelIdx]
-        self.cores = row[endptCoreIdx]
-        self.accel = {}
+        global devType
+        self.name = rtnCell(row, endptIdx, endptReq, 'name')
+        self.model = rtnCell(row, endptIdx, endptReq, 'model')
+        self.cores = rtnCell(row, endptIdx, endptReq, 'cores')
+        self.devType = 'Endpt'
+        self.accel = [] 
         self.groups = []
-        self.peers = []
         self.faces = []
         self.intrfcs = []
+        self.param = []
         self.netRef = {}
-        self.pdict = {}
-
-        if len( row[devPKeyIdx] ) > 0:
-            self.pdict[ row[devPKeyIdx] ] = str(row[devPValueIdx]) 
 
         endptNames[self.name] = self
         devNames[self.name] = self
 
+        devType[self.model] = 'Endpt'
+
     def addGroup(self, groupName):
+        groupName = cleanCell(groupName)
         if groupName not in self.groups:
             self.groups.append(groupName)
 
-    def addPeer(self, peerName):
-        if peerName not in self.peers:
-            self.peers.append(peerName)
+    def addIntrfc(self, intrfc):
+        self.intrfcs.append(intrfc)
 
-    def addNetwork(self, netName):
-        if netName not in self.faces:
-            self.faces.append(netName)
+    def addNetwork(self, faces):
+        faces = "".join(faces.split())
+        if faces not in self.faces:
+            self.faces.append(faces)
 
-    def addAccel(self, accelName, accelModel):
-        if accelName not in self.accel:
-            self.accel[accelName] = accelModel
+    def addAccel(self, accelCode):
+        accelCode = cleanCell(accelCode)
+        if accelCode not in self.accel:
+            self.accel.append(accelCode) 
 
-    def addIntrfc(self, intrfcDict):
-        self.intrfcs.append(intrfcDict)
-
-    def addPDictEntry(self, pdictKey, pdictValue):
-        if pdictKey not in self.pdict:
-            self.pdict[pdictKey] = pdictValue
+    def addParam(self, param):
+        param = cleanCell(param) 
+        if param not in self.param:
+            self.param.append(param)
 
     def validate(self):
         if len(self.cores)==0:
@@ -421,14 +424,21 @@ class Endpt:
             msg = 'endpoint {} model {} not recognized from devDesc file'.format(self.name, self.model)
             msgs.append(msg)
 
-        for peer in self.peers:
-            if not validDev(peer):
-                msg = 'endpoint {} declares unrecognized peer {}'.format(self.name, peer)
-                msgs.append(msg)
-
         for net in self.faces:
+            net = "".join(net.split())
+            if net.find(',') > 0:
+                net, intrfcType = net.split(',')
+            else:
+                intrfcType = ''
+
+            net = "".join(net.split())
+
             if net not in networkNames:
                 msg = 'endpoint {} declares facing unknown network {}'.format(self.name, net)
+                msgs.append(msg)
+
+            if len(intrfcType) >0 and intrfcType not in intrfcTypeDict:
+                msg = f"endpoint {self.name} declares using interface of unknown type {intrfcType}"
                 msgs.append(msg)
         
         if len(msgs) > 0:
@@ -438,11 +448,7 @@ class Endpt:
 
     def repDict(self):
         rd = {'name': self.name, 'groups': self.groups, 'model': self.model, 'cores': int(self.cores), \
-                'accel': self.accel, 'interfaces': self.intrfcs}
-
-        if len(self.pdict) > 0:
-            rd['pdict'] = self.pdict
-        }
+                'accel': self.accel, 'interfaces': self.intrfcs, 'param': self.param}
 
         return rd
 
@@ -454,123 +460,56 @@ class Endpt:
         rad = {'name': self.name, 'groups': self.groups, 'model': self.model}
         return rad
 
-class WirelessConnection:
+class IntrfcType:
     def __init__(self, row):
-        self.dev = row[0]
-        self.network = row[2]
-        self.mediatype = "wireless"
-        self.hub = row[1]
-        self.pdict = {}
+        self.intrfctype = "".join(rtnCell(row, intrfcIdx, intrfcReq, 'type'))
+        self.ingressfunc = [] 
+        self.egressfunc = []
+        self.param = []
+        intrfcTypeDict[self.intrfctype] = self
 
-        if len( row[devPKeyIdx] ) > 0:
-            self.pdict[ row[devPKeyIdx] ] = str(row[devPValueIdx]) 
+    def addFuncEntry(self, funcCode, ingress):
+        funcCode = cleanCell(funcCode)
+        if ingress and funcCode not in self.ingressfunc:
+            self.ingressfunc.append(funcCode)
+        elif not ingress and funcCode not in self.egressfunc:
+            self.egressfunc.append(funcCode)
 
-
-    def addPDictEntry(self, pdictKey, pdictValue):
-        if pdictKey not in self.pdict:
-            self.pdict[pdictKey] = pdictValue
-
-    def validate(self):
-        if not validateFlag:
-            return True, ""
-
-        msgs = []
-        if not validDev(self.dev):
-            msg = "wireless connection specifies device {} which is not defined".format(self.dev)
-            msgs.append(msg)
-
-        if self.network not in networkNames:
-            msg = 'wireless connection from {} specifies facing unknown network {}'.format(self.dev, self.network)
-            msgs.append(msg)
-  
-        if self.hub not in switchNames:
-            msg = 'wireless connection from {} specifies unknown hub {}'.format(self.dev, self.hub)
-            msgs.append(msg)
-   
-        if self.mediatype not in ('wired', 'wireless'):
-            msg = 'wireless connection from {} specifies unknown network media type {}'.format(self.dev, self.mediatype)
-            msgs.append(msg)
-        
-        if len(msgs) > 0:
-            return False, '\n'.join(msgs)
-
-       # check that has a wireless interface
-        swtch = switchNames[self.hub]
-        net = networkNames[self.network]
-        for swtchName in net.switches:
-            swtch = switchNames[swtchName]
-            found = self.network in swtch.wirelessIntrfc
-            if found:
-                break
-
-        if not found:
-            msg = 'wireless connection from {} declares hub "{}" with has no wireless interface'.format(self.dev, self.hub)  
-            return False, msg
-
-        return True, ""
-
-    def createDevIntrfc(self):
-        dev = getDev(self.dev)
-        devName = dev.name
-
-        msgs = []
-        intrfc = {}
-        intrfc['name'] = 'intrfc@'+devName+'->'+self.network
-        intrfc['groups'] = []
-        intrfc['device'] = devName
-        intrfc['carry'] = []
-        if len(self.pdict) > 0:
-            intrfc['pdict'] = self.pdict
-
-        swtch = switchNames[self.hub]
-        hubIntrfc = swtch.wirelessIntrfc[self.network]
-        hubIntrfc['wireless'].append(intrfc['name'])
-        intrfc['wireless'] = [hubIntrfc['name']]
-
-        intrfc['cable'] = ""
-        intrfc['faces'] = self.network
-        intrfc['mediatype'] = 'wireless'
-
-        if self.dev in switchNames:
-            intrfc['devtype'] = 'Switch'
-        elif self.dev in routerNames:
-            intrfc['devtype'] = 'Router'
-        elif self.dev in endptNames:
-            intrfc['devtype'] = 'Endpt'
-
-        dev.addIntrfc(intrfc) 
-
-        intrfcList.append(intrfc)
-
-        return msgs
+    def addParam(self, param):
+        param = cleanCell(param) 
+        if param not in self.param:
+            self.param.append(param)
 
 class Flow:
     def __init__(self, row):
         self.init = {}
-        self.name = row[flowNameIdx]
-        self.srcdev = row[flowSrcIdx] 
-        self.dstdev = row[flowDstIdx] 
-        self.mode   = row[flowModeIdx]
-        self.framesize = row[flowFrameSizeIdx]
+        self.name = rtnCell(row, flowIdx, flowReq, 'name')
+        self.srcdev = rtnCell(row, flowIdx, flowReq, 'src_endpt')
+        self.dstdev = rtnCell(row, flowIdx, flowReq, 'dst_endpt') 
+        self.mode   = rtnCell(row, flowIdx, flowReq, 'mode')
+        self.framesize = rtnCell(row, flowIdx, flowReq, 'framesize')
         self.groups = []
-        self.pdict = {}
+        self.param = []
 
-        self.init['name'] = row[flowNameIdx]
-        self.init['srcdev'] = row[flowSrcIdx]
-        self.init['dstdev'] = row[flowDstIdx]
-        self.init['mode'] = row[flowModeIdx]
-        self.init['reqrate'] = row[flowReqRateIdx]
-        self.init['framesize'] = row[flowFrameSizeIdx]
-
-        if len(row[flowGroupIdx]) > 0:
-            self.groups.append(row[flowGroupIdx])
+        self.init['name'] = self.name
+        self.init['srcdev'] = self.srcdev
+        self.init['dstdev'] = self.dstdev
+        self.init['mode'] = self.mode
+        self.init['req_rate'] = row[flowIdx['req_rate']]
+        self.init['framesize'] = self.framesize
 
     def addGroup(self, group):
-        self.groups.append(group)
+        group = cleanCell(group)
+        if group not in self.groups:
+            self.groups.append(group)
 
-    def addPDictEntry(self, pdictKey, pdictValue):
-        if pdictKey not in self.pdict:
-            self.pdict[pdictKey] = pdictValue
+    def addIntrfc(self, intrfc):
+        self.intrfcs.append(intrfc)
+
+    def addParam(self, param):
+        param = cleanCell(param)
+        if param not in self.param:
+            self.param.append(param)
 
     def validate(self):
         if not validateFlag:
@@ -600,7 +539,7 @@ class Flow:
             msgs.append(msg)
 
         # check that requested rate is positive number
-        reqRate = self.init['reqrate'] 
+        reqRate = self.init['req_rate'] 
         try:
             x = float(reqRate)
         except ValueError:
@@ -613,14 +552,13 @@ class Flow:
         return False, "\n".join(msgs)        
  
     def repDict(self):
-        if self.init['reqrate'].isnumeric(): 
-            self.init['reqrate'] = float(self.init['reqrate'])
+        if self.init['req_rate'].isnumeric(): 
+            self.init['req_rate'] = float(self.init['req_rate'])
         if self.init['framesize'].isnumeric():
             self.init['framesize'] = int(self.init['framesize'])
         self.init['groups'] = self.groups
 
-        if len(self.pdict) > 0:
-            self.init['pdict'] = self.pdict
+        self.init['param'] = copy.copy(self.param)
 
         return self.init
 
@@ -634,11 +572,113 @@ class Flow:
             'groups': self.groups}
         return rad
 
-def IntrfcAttrb(intrfc):
-    ia = {'name':intrfc['name'], 'device':intrfc['device'], 'groups': intrfc['groups'], 'devtype': intrfc['devtype'], 
-        'media': intrfc['mediatype'], 'faces': intrfc['faces']}
-    return ia
 
+def createIntrfc(srcName, intrfcType, netName, dstName, directed):
+    if not directed:
+        srcIntrfcName = 'intrfc@'+srcName+'->'+netName
+        dstIntrfcName = 'intrfc@'+dstName+'->'+netName
+    else:
+        srcIntrfcName = 'intrfc@'+srcName+'->'+dstName
+        dstIntrfcName = 'intrfc@'+dstName+'->'+srcName
+
+    if srcIntrfcName in knownIntrfcs:
+        intrfc = knownIntrfcs[srcIntrfcName]
+        if directed:
+            intrfc['direct'] = [dstIntrfcName]
+        else:
+            intrfc['networked'].append(dstIntrfcName)
+        return intrfc
+
+    if srcName in switchNames:
+        srcDev = switchNames[srcName]
+        devtype = 'Switch'
+    elif srcName in routerNames:
+        srcDev = routerNames[srcName]
+        devtype = 'Router'
+    elif srcName in endptNames:
+        srcDev = endptNames[srcName]
+        devtype = 'Endpt'
+    else:
+        print(f"Device source name {srcName} not recognize")
+        exit(1)
+
+
+    srcDev.faces = netName
+
+    netMedia = networkNames[netName].mediatype
+
+    intrfc = {}
+    intrfc['name'] = srcIntrfcName
+    intrfc['device'] = srcName
+    intrfc['groups'] = []
+    intrfc['faces'] = netName 
+    intrfc['direct'] = []
+    intrfc['networked'] = []
+    intrfc['devtype'] = devtype
+    intrfc['mediatype'] = netMedia
+
+    if intrfcType in intrfcTypeDict:
+        tmp = intrfcTypeDict[intrfcType]
+        intrfc['ingressfunc'] = copy.copy(tmp.ingressfunc) 
+        intrfc['egressfunc'] = copy.copy(tmp.egressfunc)
+        intrfc['param'] =  copy.copy(tmp.param)
+
+    if directed:
+        dstIntrcName = 'intrfc@'+dstName+'->'+srcName
+        intrfc['direct'] = [dstIntrfcName] 
+    else:
+        dstIntrcName = 'intrfc@'+dstName+'->'+netName
+        intrfc['networked'] = [dstIntrfcName] 
+
+    srcDev.addIntrfc(intrfc)
+    intrfcList.append(intrfc)
+    knownIntrfcs[srcIntrfcName] = intrfc
+    return intrfc
+
+def IntrfcAttrb(intrfc):
+    # find the model of the device
+    if intrfc['devtype'] == 'Switch':
+        devList = switchList
+    elif intrfc['devtype'] == 'Router':
+        devList = routerList
+    elif intrfc['devtype'] == 'Endpt':
+        devList = endptList
+
+    found = False
+    for dev in devList:
+        if dev.name == intrfc['device']:
+            model = dev.model
+            found = True
+            break       
+
+    if not found :
+        print(f"expected {intrfc['devtype']} with name {intrfc['device']} to appear in device list")
+        exit(1)
+
+    ia = {'name':intrfc['name'], 'device':intrfc['device'], 'groups': intrfc['groups'], 
+            'devtype': intrfc['devtype'], 
+        'media': intrfc['mediatype'], 'faces': intrfc['faces']}
+
+    if 'egressfunc' in intrfc or 'ingressfunc' in intrfc:
+        egress_funcs = []
+        ingress_funcs = []
+
+        if 'egressfunc' in intrfc:
+            for _, funcCode in enumerate(intrfc['egressfunc']):
+                funcCheck, funcName = funcCode.split(',') 
+                if funcName not in egress_funcs:
+                    egress_funcs.append(funcName)
+ 
+        if 'ingressfunc' in intrfc:
+            for _, funcName in enumerate(intrfc['ingressfunc']):
+                funcCheck, funcName = funcCode.split(',') 
+                if funcName not in ingress_funcs:
+                    ingress_funcs.append(funcName)
+
+        ia['ingress_funcs'] = ingress_funcs
+        ia['egress_funcs'] = egress_funcs
+ 
+    return ia
 
 def getDev(devName):
     if devName in switchNames:
@@ -649,221 +689,51 @@ def getDev(devName):
         return endptNames[devName]
     return "" 
 
-class WiredConnection:
+class Connection:
     def __init__(self, row):
-        self.dev1 = row[0]
-        self.dev2 = row[1]
-        self.cable = row[2]
-        self.pdict = {}
+        self.dev1 =  rtnCell(row, connIdx, connReq, 'device_1')
+        self.dev1Intrfc = rtnCell(row, connIdx, connReq, 'intrfc_1')
+        self.dev2 = rtnCell(row, connIdx, connReq, 'device_2')
+        self.dev2Intrfc = rtnCell(row, connIdx, connReq, 'intrfc_2')
+        self.directed = rtnCell(row, connIdx, connReq, 'directed')
+        self.network = rtnCell(row, connIdx, connReq, 'network')
+        self.bidirectional = rtnCell(row, connIdx, connReq, 'bidirectional')
 
-        if len( row[devPKeyIdx] ) > 0:
-            self.pdict[ row[devPKeyIdx] ] = str(row[devPValueIdx]) 
-
-    def createCabledIntrfcs(self):
-        if not self.cable:
-            return []
-
-        intrfc1 = {}
-        intrfc1['name'] = 'intrfc@'+self.dev1+'-'+self.dev2
-        intrfc1['groups'] = []
-        intrfc1['device'] = self.dev1
-        intrfc1['carry'] = []
-        intrfc1['wireless'] = []
-        intrfc1['faces'] = ""
-        intrfc1['mediatype'] = 'wired'
-        intrfc1['pdict'] = self.pdict
-
-        if self.dev1 in switchNames:
-            intrfc1['devtype'] = 'Switch'
-        elif self.dev1 in routerNames:
-            intrfc1['devtype'] = 'Router'
-        elif self.dev1 in endptNames:
-            intrfc1['devtype'] = 'Endpt'
-
-        # figure out which network contains both of these devices
-
-        shared, sharedNets = sharedNetwork(self.dev1, self.dev2)
-       
-        msgs = [] 
-        if not shared:
-            msg = 'closed connection ({},{}) endpoints do not share a network'.format(self.dev1, self.dev2)
-            msgs.append(msg)
-        else:
-            intrfc1['faces'] = sharedNets[0]
-            # media type is the type of the network the interface faces
-            net = networkNames[sharedNets[0]]
-            intrfc1['mediatype'] = net.mediatype 
-
-        intrfc2 = {}
-        intrfc2['name'] = 'intrfc@'+self.dev2+'-'+self.dev1
-        intrfc2['groups'] = []
-        intrfc2['device'] = self.dev2
-        intrfc2['carry'] = []
-        intrfc2['wireless'] = []
-        intrfc2['mediatype'] = 'wired'
-        intrfc2['faces'] = ""
-
-        if len(self.pdict) > 0:
-            intrfc2['pdict'] = self.pdict
-
-        if self.dev2 in switchNames:
-            intrfc2['devtype'] = 'Switch'
-        elif self.dev2 in routerNames:
-            intrfc2['devtype'] = 'Router'
-        elif self.dev2 in endptNames:
-            intrfc2['devtype'] = 'Endpt'
-
-        intrfc2['faces'] = intrfc1['faces']
-
-        if intrfc1['devtype'] == 'Switch':
-                dev = switchNames[self.dev1]
-                dev.addIntrfc(intrfc1)
-
-        if intrfc1['devtype'] == 'Router':
-                dev = routerNames[self.dev1]
-                dev.addIntrfc(intrfc1)
-
-        if intrfc1['devtype'] == 'Endpt':
-                dev = endptNames[self.dev1]
-                dev.addIntrfc(intrfc1)
-
-        if intrfc2['devtype'] == 'Switch':
-                dev = switchNames[self.dev2]
-                dev.addIntrfc(intrfc2)
-
-        elif intrfc2['devtype'] == 'Router':
-                dev = routerNames[self.dev2]
-                dev.addIntrfc(intrfc2)
-
-        elif intrfc2['devtype'] == 'Endpt':
-                dev = endptNames[self.dev2]
-                dev.addIntrfc(intrfc2)
-
-        intrfc1['cable'] = intrfc2['name']
-        intrfc2['cable'] = intrfc1['name']
-        intrfcList.append(intrfc1)
-        intrfcList.append(intrfc2)
-
-        return msgs
-
-    def createCarryIntrfcs(self):
-        if self.cable:
-            return []
-
-        msgs = []
-        # create an interface for dev1 if needed
-        intrfc1 = {}
-        intrfc1['name'] = 'intrfc@'+self.dev1+'-'+self.dev2
-        intrfc1['groups'] = []
-        intrfc1['device'] = self.dev1
-        intrfc1['carry'] = []
-        intrfc1['wireless'] = []
-        intrfc1['faces'] = ""
-
-        if len(self.pdict) > 0:
-            intrfc1['pdict'] = self.pdict
-
-        newIntrfc1 = True
-
-        if self.dev1 in switchNames:
-            intrfc1['devtype'] = 'Switch'
-        elif self.dev1 in routerNames:
-            intrfc1['devtype'] = 'Router'
-        elif self.dev1 in endptNames:
-            intrfc1['devtype'] = 'Endpt'
-
-        # figure out which network contains both of these devices
-
-        shared, sharedNets = sharedNetwork(self.dev1, self.dev2)
-        intrfc1['faces'] = sharedNets[0]
+    def createConn(self):
+        directed = cnvrtBool(self.directed)
         
-        if not shared:
-            msg = 'closed connection ({},{}) endpoints do not share a network'.format(self.dev1, self.dev2)
-            msgs.append(msg)
+        if isinstance(directed, int) and directed==1:
+            return self.implementConn(True)
+        else: 
+            return self.implementConn(False)
+
+    def implementConn(self, directed):
+        dev2IsWC = (self.dev2 == '*')
+        dstList = []
+
+        if not dev2IsWC:
+            dstList.append(self.dev2)
         else:
-            intrfc1['name'] = 'intrfc@'+self.dev1+'-'+sharedNets[0]
-            intrfc1['faces'] = sharedNets[0]
-            # media type is the type of the network the interface faces
-            net = networkNames[sharedNets[0]]
-            intrfc1['mediatype'] = net.mediatype 
-    
-        # see if there is another wired interface on dev1 facing the same network
+            # get all the devices with an interface facing the stated network
+            netName = self.network
+            net = networkNames[netName]
+            dstList.extend(net.switches)
+            dstList.extend(net.routers)
+            dstList.extend(net.endpts)
+
         dev1 = getDev(self.dev1)
-        dev2 = getDev(self.dev2)
+        dev1Name = dev1.name
 
-        # if dev1 has a wired interface facing sharedNets change intrfc1
-        for devIntrfc in dev1.intrfcs:
+        for dstName in dstList: 
+            createIntrfc(dev1Name, self.dev1Intrfc, self.network, dstName, self.dev1Intrfc)
 
-            if devIntrfc['mediatype'] != 'wired':
-                continue
+            if self.bidirectional:
+                createIntrfc(dstName, self.dev1Intrfc, self.network, dev1Name, self.dev1Intrfc)
 
-            if 'cable' in devIntrfc and len(devIntrfc['cable']) > 0:
-                continue
-
-            if devIntrfc['faces'] == intrfc1['faces']:
-                intrfc1 = devIntrfc
-                newIntrfc1 = False
-                break
-
-        intrfc2 = {}
-        intrfc2['name'] = 'intrfc@'+self.dev2+'-'+sharedNets[0]
-        intrfc2['groups'] = []
-        intrfc2['device'] = self.dev2
-        intrfc2['carry'] = []
-        intrfc2['wireless'] = []
-
-        intrfc2['faces'] = intrfc1['faces']
-        intrfc2['mediatype'] = intrfc1['mediatype']
-
-        if len(self.pdict) > 0:
-            intrfc2['pdict'] = self.pdict
-
-        newIntrfc2 = True
-
-        if self.dev2 in switchNames:
-            intrfc2['devtype'] = 'Switch'
-        elif self.dev2 in routerNames:
-            intrfc2['devtype'] = 'Router'
-        elif self.dev2 in endptNames:
-            intrfc2['devtype'] = 'Endpt'
-
-        # if dev2 has a wired interface facing sharedNets change intrfc2
-        for devIntrfc in dev2.intrfcs:
-
-            if devIntrfc['mediatype'] != 'wired':
-                continue
-
-            if 'cable' in devIntrfc and len(devIntrfc['cable']) > 0:
-                continue
-
-            if devIntrfc['faces'] == intrfc2['faces']:
-                intrfc2 = devIntrfc
-                newIntrfc2 = False
-                break
-
-        intrfc1['carry'].append(intrfc2['name']) 
-        #for intrfc in intrfc2['carry']:
-        #    if intrfcName not in intrfc1['carry']:
-        #        intrfc1['carry'].append(intrfcName)
-
-        intrfc2['carry'].append(intrfc1['name']) 
-        #for intrfcName in intrfc1['carry']:
-        #    if intrfcName not in intrfc2['carry']:
-        #        intrfc2['carry'].append(intrfcName)
-
-        if newIntrfc1:
-            dev1.addIntrfc(intrfc1)
-            intrfcList.append(intrfc1)
-        if newIntrfc2:
-            dev2.addIntrfc(intrfc2)
-            intrfcList.append(intrfc2)
-
-        return msgs
-
-    def addPDictEntry(self, pdictKey, pdictValue):
-        if pdictKey not in self.pdict:
-            self.pdict[pdictKey] = pdictValue
-
+    def addParam(self, param):
+        param = cleanCell(param)
+        if param not in self.param:
+            self.param.append(param)
 
     def validate(self):
         if not validateFlag:
@@ -881,21 +751,16 @@ class WiredConnection:
         # check that the devices are included in the same network
 
         shared, _ = sharedNetwork(self.dev1, self.dev2)
-        if not shared:
+
+        if self.dev1 != "*" and self.dev2 != "*" and not shared:
             msg = "connection ({},{}) endpoints do not share a network".format(self.dev1, self.dev2)
             msgs.append(msg)
-
-        valid, boolmsg = validateBool(self.cable)
-        if not valid:
-             msg = 'connection ({},{}) has non-Boolean cable entry'.format(self.dev1, self.dev2)
-             msgs.append(msg)
-        else:
-            self.cable = cnvrtBool(self.cable)
 
         if len(msgs) > 0:
             return False, '\n'.join(msgs)
 
         return True, ""
+
 
 def empty(row):
     for cell in row:
@@ -954,7 +819,7 @@ def cnvrtBool(v):
     return v 
 
 def validDev(devName):
-    return devName in switchNames or devName in routerNames or devName in endptNames
+    return devName in switchNames or devName in routerNames or devName in endptNames or devName == "*"
 
 def validateNetworks():
     if not validateFlag:
@@ -1072,51 +937,15 @@ def validateConnections():
     msgs = []
     pairs = {}
 
-    for conn in wirelessConnList:
+    for conn in connectionsList:
         valid, msg = conn.validate()
         if not valid:
             msgs.append(msg)
-
-    for conn in wiredConnList:
-        pair = (conn.dev1, conn.dev2)
-        if pair in pairs:
-            msg = 'connection ({}, {}) is replicated'.format(dev1, dev2)
-            msgs.append(msg)
-        revpair = (conn.dev2, conn.dev1)
-        if pair==revpair:
-            msg = 'only one of connection ({},{}) and ({},{}) allowed'.format(dev1,dev2,dev2,dev1)
-            msgs.append(msg)
-        
-        valid, msg = conn.validate()
-        if not valid:
-            msgs.append(msg)
-
-    for swtch, swtchInst in switchNames.items():
-        for peer in swtchInst.peers:
-            shared, _ = sharedNetwork(swtch, peer)
-            if not shared:
-                msg = 'switch {} does not share network with peer {}'.format(swtch, peer)
-                msgs.append(msg)
-
-    for rtr, rtrInst in routerNames.items():
-        for peer in rtrInst.peers:
-            shared, _ = sharedNetwork(rtr, peer)
-            if not shared:
-                msg = 'router {} does not share network with peer {}'.format(rtr, peer)
-                msgs.append(msg)
-
-    for endpt, endptInst in endptNames.items():
-        for peer in endptInst.peers:
-            shared, _ = sharedNetwork(endpt, peer)
-            if not shared:
-                msg = 'endpt {} does not share network with peer {}'.format(endpt, peer)
-                msgs.append(msg)
 
     if len(msgs) > 0:
         return False, '\n'.join(msgs)
 
     return True, ""
-
 
 def validateNames():
     if not validateFlag:
@@ -1182,14 +1011,14 @@ def discoverRefNetworks():
 
         for swtch in net.switches:
             if swtch not in switchNames:
-                msg = 'definition of switch {}, listed in network {} list'.format(swtch, net.name)
+                msg = 'missing definition of switch {}, listed in network {} list'.format(swtch, net.name)
                 msgs.append(msg)
             else:
                 switchNames[swtch].netRef[net.name] = True
 
         for router in net.routers:
             if router not in routerNames:
-                msg = 'definition of router {}, listed in network {} list'.format(swtch, net.name)
+                msg = 'missing definition of router {}, listed in network {} list'.format(router, net.name) 
                 msgs.append(msg)
             else:
                 routerNames[router].netRef[net.name] = True
@@ -1198,39 +1027,15 @@ def discoverRefNetworks():
         return False, '\n'.join(msgs)
     return True, ""
  
-# for now create wireless links, think about what to do with wired links
-# in wireless interfeaces
-def createLinks():
-    for net in networkList:
-        for endpt in net.endpts:
-            # look at each of the endpt interfaces for an wireless interface
-            endptInst = devNames[endpt]
-            for intrfc in endptInst.intrfcs:
-                if intrfc['mediatype'] == 'wireless':
-                     for peer in net.endpts:
-                        if peer==endpt:
-                            continue
-                        peerInst = devNames[peer]
-
-                        for peerIntrfc in peerInst.intrfcs:
-                            if not peerIntrfc['mediatype'] == 'wireless':
-                                continue
-                            # pair these up once
-                            if peerIntrfc['name'] < intrfc['name']:
-                                continue
-                             
-                            intrfc['wireless'].append(peerIntrfc['name']) 
-                            peerIntrfc['wireless'].append(intrfc['name']) 
-                        
-def wiredoryAccessible(path):
+def directoryAccessible(path):
     """
-    Checks if a wiredory is accessible.
+    Checks if a directory is accessible.
 
     Args:
-        path: The path to the wiredory.
+        path: The path to the directory.
 
     Returns:
-        True if the wiredory is accessible, False otherwise.
+        True if the directory is accessible, False otherwise.
     """
     try:
         os.access(path, os.R_OK)
@@ -1241,7 +1046,7 @@ def wiredoryAccessible(path):
  
  
 def main():
-    global endptList, networkList, switchList, routerList, wiredConnList, flowList, validateFlag, modelDict 
+    global endptList, networkList, switchList, routerList, flowList, validateFlag, modelDict 
 
     parser = argparse.ArgumentParser()
     parser.add_argument(u'-name', metavar = u'name of system', dest=u'name', required=True)
@@ -1293,9 +1098,9 @@ def main():
     errs = []
     for tdir in test_dirs:
         if not os.path.isdir(tdir):
-            errs.append('wiredory {} does not exist'.format(tdir))
-        elif not wiredoryAccessible(tdir):
-            errs.append('wiredory {} is not accessible'.format(tdir))
+            errs.append('directory {} does not exist'.format(tdir))
+        elif not directoryAccessible(tdir):
+            errs.append('directory {} is not accessible'.format(tdir))
 
     if len(errs) > 0:
         for msg in errs:
@@ -1307,6 +1112,7 @@ def main():
     modelDescIn_file = os.path.join(descDir, args.modelDescIn)
     cpuDescOut_file   = os.path.join(descDir, args.cpuDescOut)
     attrbDescOut_file = os.path.join(descDir, args.attrbDescOut)
+    intrfcDescOut_file = os.path.join(descDir, "intrfcDesc.json")
 
     # test the input files
     test_inputs = (csv_input_file, modelDescIn_file)
@@ -1328,8 +1134,6 @@ def main():
     routers  = False
     endpoints = False
     connections = False
-    wiredConn = False
-    wirelessConn = False
     flows = False
  
     msgs = []
@@ -1341,276 +1145,276 @@ def main():
                 #row.append(''.join(v.split()))
                 row.append(v.strip())
 
-            if row[0].find('#') > -1:
-                continue
-
             if empty(row):
                 continue
 
             if unnamed(row):
                 continue
 
+            if row[0].find('#') != -1:
+                continue
+
             row = cleanRow(row)
 
             matchCode = "None"
-            rowTypes = ('Networks', 'Switches', 'Routers', 'Endpoints', 'Wired-Connections', 
-                'Wireless-Connections', 'Flows')
+            rowTypes = ('Network', 'Switch', 'Router', 'Endpoint', 'Interface', 
+                'Connection', 'Flow')
 
             for rowtype in rowTypes:
-                if row[0].find(rowtype) > -1:
+                firstCell = row[0].strip()
+                if firstCell.startswith(rowtype):
                     matchCode = rowtype 
 
-            if matchCode == "Networks": 
+            if matchCode == "Network": 
                     networks = True
-                    maxCols = 9
                     switches = False
                     routers  = False
                     endpoints = False
-                    wiredConn = False
-                    wirelessConn = False
+                    interfaces = False
+                    connections = False
                     flows = False
+                    transition = True
+                    maxCols = len(netKeys)
                     continue
 
-            elif matchCode == "Switches": 
+            elif matchCode == "Switch": 
                     networks = False
                     switches = True
-                    maxCols = 9
                     routers  = False
                     endpoints = False
-                    wiredConn = False
-                    wirelessConn = False
+                    interfaces = False
+                    connections = False
                     flows = False
+                    transition = True
+                    maxCols = len(devKeys)
                     continue
 
-            elif matchCode == "Routers": 
+            elif matchCode == "Router": 
                     networks = False
                     switches = False
                     routers  = True
-                    maxCols = 9
                     endpoints = False
-                    wiredConn = False
-                    wirelessConn = False
+                    interfaces = False
+                    connections = False
                     flows = False
+                    transition = True
+                    maxCols = len(devKeys)
                     continue
 
-            elif matchCode == "Endpoints": 
+            elif matchCode == "Endpoint": 
                     networks = False
                     switches = False
                     routers  = False
                     endpoints = True
-                    maxCols = 10 
-                    wiredConn = False
-                    wirelessConn = False
+                    interfaces = False
+                    connections = False
                     flows = False
+                    transition = True
+                    maxCols = len(endptKeys)
                     continue
 
-            elif matchCode == "Wired-Connections": 
+
+            elif matchCode == "Connection": 
                     networks = False
                     switches = False
                     routers  = False
                     endpoints = False
-                    wiredConn = True
-                    maxCols = 5
-                    wirelessConn = False
+                    interfaces = False
+                    connections = True
                     flows = False
+                    transition = True 
+                    maxCols = len(connKeys)
                     continue
 
-            elif matchCode == "Wireless-Connections": 
+            elif matchCode == "Interface": 
                     networks = False
                     switches = False
                     routers  = False
                     endpoints = False
-                    wiredConn = False
+                    interfaces = True
+                    connections = False
                     flows = False
-                    wirelessConn = True
-                    maxCols = 5
+                    transition = True
+                    maxCols = len(intrfcKeys)
                     continue
 
-            elif matchCode == "Flows": 
+            elif matchCode == "Flow": 
                     networks = False
                     switches = False
                     routers  = False
                     endpoints = False
-                    wiredConn = False
-                    wirelessConn = False
+                    connections = False
+                    interfaces = False
                     flows = True 
-                    maxCols = 10
+                    transition = True
+                    maxCols = len(flowKeys)
                     continue
 
             row = row[:maxCols]
 
             if networks:
-                if len(row[netSwitchIdx]) > 0:
-                    swtch = row[netSwitchIdx]
+                if transition and len(row[0]) == 0:
+                    continue
 
-                if len(row[netEndptIdx]) > 0:
-                    endpt = row[netEndptIdx]
-
-                if len(row[netRouterIdx]) > 0:
-                    router = row[netRouterIdx]
-
-                if len(row[netGroupIdx]) > 0:
-                    group = row[netGroupIdx]
+                if transition:
+                    findIdxes(row, netKeys, netIdx, netReq, False)
+                    transition = False
+                    continue
 
                 # if the first line of the network create
                 # an instance of the network class
-                if len(row[netNameIdx]) > 0:
+                if len(rtnCell(row, netIdx, netReq, 'name')) > 0:
                     networkList.append(Network(row))
 
-                if len(row[netSwitchIdx]) > 0:
+                swtch = rtnCell(row, netIdx, netReq, 'switches')
+                if len(swtch) > 0:
                     networkList[-1].addSwitch(swtch)
-                    swtch = ''
-
-                if len(row[netRouterIdx]) > 0:
-                    networkList[-1].addRouter(router)
-                    router = '' 
-
-                if len(row[netEndptIdx]) > 0:
+     
+                endpt = rtnCell(row, netIdx, netReq, 'endpoints')
+                if len(endpt) > 0:
                     networkList[-1].addEndpt(endpt)
-                    endpt = ''
 
-                if len(row[netGroupIdx]) > 0:
+                router = rtnCell(row, netIdx, netReq, 'routers')
+                if len(router) > 0:
+                    networkList[-1].addRouter(router)
+
+                group = rtnCell(row, netIdx, netReq, 'groups')
+                if len(group) > 0:
                     networkList[-1].addGroup(group)
-                    group = ''
 
-                if len(row[netPKeyIdx]) > 0:
-                    networkList[-1].addPDictEntry(row[netPKeyIdx], str(row[netPValueIdx])))
+                param  = rtnCell(row, netIdx, netReq, 'param')
+                if len(param) > 0:
+                    networkList[-1].addParam(param)
 
                 continue
 
             if switches:
-                if len(row[devGroupIdx]) > 0:
-                    group = row[devGroupIdx]
-                
-                if len(row[devPeerIdx]) > 0:
-                    peer = row[devPeerIdx]
-                
-                if len(row[devFacesIdx]) > 0:
-                    net = row[devFacesIdx]
-               
-                if len(row[devOpIdx]) > 0:
-                    opSrc = row[devOpSrcIdx]
-                    op    = row[devOpIdx]
- 
-                if len(row[devNameIdx]) > 0:
+                if transition and len(row[0]) == 0:
+                    continue
+
+                if transition:
+                    findIdxes(row, devKeys, switchIdx, switchReq, False)
+                    transition = False
+                    continue
+
+                if len(rtnCell(row, switchIdx, switchReq, 'name')) > 0:
                     switchList.append(Switch(row))
             
-                if len(row[devGroupIdx]) > 0:
+                group = rtnCell(row, switchIdx, switchReq, 'groups')
+                if len(group) > 0:
                     switchList[-1].addGroup(group)
-                    group = ''
-
-                if len(row[devPeerIdx]) > 0:
-                    switchList[-1].addPeer(peer)
-                    peer = ''
-
-                if len(row[devFacesIdx]) > 0:
-                    switchList[-1].addNetwork(net)
-                    group = ''
-
-                if len(row[devOpIdx]) > 0 or len(row[devOpSrcIdx]):
-                    switchList[-1].addOp(opSrc, op)
-                    opSrc = ''
-                    op = ''
+               
+                param  = rtnCell(row, switchIdx, switchReq, 'param')
+                if len(param) > 0:
+                    switchList[-1].addParam(param)
 
                 continue
 
             if routers:
-                if len(row[devGroupIdx]) > 0:
-                    group = row[devGroupIdx]
-               
-                if len(row[devPeerIdx]) > 0:
-                    peer = row[devPeerIdx]
-                
-                if len(row[devFacesIdx]) > 0:
-                    net = row[devFacesIdx]
-                
-                if len(row[devOpIdx]) > 0:
-                    opSrc = row[devOpSrcIdx]
-                    op    = row[devOpIdx]
- 
-                if len(row[devNameIdx]) > 0:
+                if transition and len(row[0]) == 0:
+                    continue
+
+                if transition:
+                    findIdxes(row, devKeys, routerIdx, routerReq, False)
+                    transition = False
+                    continue
+
+                if len(rtnCell(row, routerIdx, routerReq, 'name')) > 0:
                     routerList.append(Router(row))
-
-                if len(row[devGroupIdx]) > 0:
+            
+                group = rtnCell(row, routerIdx, routerReq, 'groups')
+                if len(group) > 0:
                     routerList[-1].addGroup(group)
-                    group = ''
 
-                if len(row[devPeerIdx]) > 0:
-                    routerList[-1].addPeer(peer)
-                    peer = ''
-
-                if len(row[devFacesIdx]) > 0:
-                    routerList[-1].addNetwork(net)
-                    net = ''
-
-                if len(row[devOpIdx]) > 0 or len(row[devOpSrcIdx]):
-                    switchList[-1].addOp(opSrc, op)
-                    opSrc = ''
-                    op = ''
+                param  = rtnCell(row, routerIdx, routerReq, 'param')
+                if len(param) > 0:
+                    routerList[-1].addParam(param)
 
                 continue
 
             if endpoints:
-                if len(row[endptGroupIdx]) > 0:
-                    group = row[endptGroupIdx]
-                
-                if len(row[endptPeerIdx]) > 0:
-                    peer = row[endptPeerIdx]
-                
-                if len(row[endptNetworkIdx]) > 0:
-                    net = row[endptNetworkIdx]
-                
-                if len(row[endptAccelNameIdx]) > 0:
-                    accelname = row[endptAccelNameIdx]
-                
-                if len(row[endptAccelModelIdx]) > 0:
-                    accelmodel = row[endptAccelModelIdx]
-                
-                if len(row[endptNameIdx]) > 0:
+                if transition and len(row[0]) == 0:
+                    continue
+
+                if transition:
+                    findIdxes(row, endptKeys, endptIdx, endptReq, False)
+                    transition = False
+                    continue
+
+                if len(rtnCell(row, endptIdx, endptReq, 'name')) > 0:
                     endptList.append(Endpt(row))
 
-                if len(row[endptGroupIdx]) > 0:
+                group = rtnCell(row, endptIdx, endptReq, 'groups')
+                if len(group) > 0:
                     endptList[-1].addGroup(group)
-                    group = ''
+               
+                accelCode = rtnCell(row, endptIdx, endptReq, 'accel')
+                if len(accelCode) > 0:
+                    endptList[-1].addAccel(accelCode)
+ 
+                param   = rtnCell(row, endptIdx, endptReq, 'param')
+                if len(param) > 0:
+                    endptList[-1].addParam(param)
+ 
+                continue
 
-                if len(row[endptPeerIdx]) > 0:
-                    endptList[-1].addPeer(peer)
-                    peer = ''
+            if interfaces:
+                if transition and len(row[0]) == 0:
+                    continue
 
-                if len(row[endptNetworkIdx]) > 0:
-                    endptList[-1].addNetwork(net)
-                    net = ''
+                if transition:
+                    findIdxes(row, intrfcKeys, intrfcIdx, intrfcReq, False)
+                    transition = False
+                    continue
 
-                if len(row[endptAccelNameIdx]) > 0:
-                    endptList[-1].addAccel(accelname, accelmodel)
-                    accel = ''
+                if len(rtnCell(row, intrfcIdx, intrfcReq, 'type')) > 0:
+                    intrfcTypeList.append(IntrfcType(row))
+
+                ingress_func = rtnCell(row, intrfcIdx, intrfcReq, 'ingress_func')
+                if len(ingress_func) > 0:
+                    intrfcTypeList[-1].addFuncEntry(ingress_func, True)
+
+                egress_func = rtnCell(row, intrfcIdx, intrfcReq, 'egress_func')
+                if len(egress_func) > 0:
+                    intrfcTypeList[-1].addFuncEntry(egress_func, False)
+
+                param  = rtnCell(row, intrfcIdx, intrfcReq, 'param')
+                if len(param) > 0:
+                    intrfcTypeList[-1].addParam(param)
 
                 continue
 
-            if wiredConn:
-                if len(row[0] == 0):
-                    wiredConnList.append(WiredConnection(row))
-                else :
-                    wc = wiredConnList[-1]
-                    if len(row[wiredConnPKeyIdx]) > 0: 
-                        wc.addPDictEntry(row[wiredConnPKeyIdx], str(row[wiredConnPValueIdx]))
+            if connections:
+                if transition and len(row[0]) == 0:
+                    continue
 
-            if wirelessConn:
-                if len(row[0] == 0):
-                    wirelessConnList.append(WiredConnection(row))
-                else :
-                    wc = wirelessConnList[-1]
-                    if len(row[wirelessConnPKeyIdx]) > 0: 
-                        wc.addPDictEntry(row[wirelessConnPKeyIdx], str(row[wirelessConnPValueIdx]))
+                if transition:
+                    findIdxes(row, connKeys, connIdx, connReq, False)
+                    transition = False
+                    continue
+
+                if len(rtnCell(row, connIdx, connReq, 'device_1')) > 0:
+                    connectionsList.append(Connection(row))
 
             if flows:
-                if len(row[0]) > 0:
+                if transition and len(row[0]) == 0:
+                    continue
+
+                if transition:
+                    findIdxes(row, flowKeys, flowIdx, flowReq, False)
+                    transition = False
+                    continue
+
+                if len(rtnCell(row, flowIdx, flowReq, 'name')) > 0:
                     flowList.append(Flow(row))
-                elif :
-                    if len(row[flowGroupIdx]) > 0:
-                        flowList[-1].addGroup(row[flowGroupIdx])
-                    if len(row[flowPKeyIdx]) > 0:
-                        flowList[-1].addPDictEntry(row[flowPKeyIdx], str(row[flowPValueIdx]))
+
+                group = rtnCell(row, flowIdx, flowReq, 'groups')
+                if len(group) > 0: 
+                    flowList[-1].addGroup(group)
+
+                param  = rtnCell(row, flowIdx, flowReq, 'param')
+                if len(param) > 0:
+                    flowList[-1].addParam(param)
 
             continue
 
@@ -1653,34 +1457,9 @@ def main():
             print_err(msg)
         exit(1)
 
-    # create interfaces for wired connections
-    for conn in wiredConnList:
-        msgList = conn.createCabledIntrfcs()
-        if len(msgList) > 0:
-            msgs.extend(msgList)
-    
-    # create interfaces for wired connections
-    for conn in wiredConnList:
-        msgList = conn.createCarryIntrfcs()
-        if len(msgList) > 0:
-            msgs.extend(msgList)
-    
-    # create interfaces for wireless connections
-    for conn in wirelessConnList:
-        msg = conn.createDevIntrfc()
-        if len(msgList) > 0:
-            msgs.extend(msgList)
-
-    if len(msgs) > 0:
-        for msg in msgs:
-            msg.replace('\n','')
-            print_err(msg)
-        exit(1)
-
-    # include implied links
-    #createLinks()
-
-    # come back for more interfaces, dealing with wireless, etc
+    # create connections
+    for conn in connectionsList:
+        conn.createConn()
 
     rtn = {'networks': [], 'routers': [], 'switches': [], 'endpts': [], 'flows': [], 'name': topoName}
 
@@ -1732,17 +1511,25 @@ def main():
     with open(attrbDescOut_file, 'w') as wf:
         json.dump(ad, wf)
 
+    with open(intrfcDescOut_file, "w") as wf:
+        json.dump(ad['Interface'], wf)
+
+
 def cleanRow(row):
     rtn = []
+    poundSeen = False
     for r in row:
-        if r.startswith('#!'):
+        if r.startswith('#!') or poundSeen:
             r = ''                     
         elif len(rtn) > 0 and r.startswith('#'):
-            break
+            r = '' 
+            poundSeen = True
+
         rtn.append(r)
 
     return rtn
 
 if __name__ == '__main__':
     main()
+
 

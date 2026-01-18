@@ -10,22 +10,18 @@ import ipaddress
 # Globals
 validateFlag = False
 
-devNameIdx = 0
-devNetIdx = 1
-devIntIPIdx = 2
-devExtIPIdx = 3
+devIdx = {}
+devKeys = ('name', 'internal_ip', 'external_ip')
+devReq  = ('name')
+netIdx = {}
+netKeys = ('name', 'internal_cidr', 'external_cidr')
+netReq  = ('name') 
 
-netNameIdx = 0
-netIntCIDRIdx = 1
-netExtCIDRIdx = 2
+feedIdx = {}
+feedKeys = ('name', 'active', 'src_type', 'src_spec', 'time', 'dialation', 'first')
+feedReq = ('name', 'active', 'src_type', 'src_spec', 'time', 'dialation', 'first')
 
-feedNameIdx = 0
-feedActiveIdx = 1
-feedSrcTypeIdx = 2
-feedSrcSpecIdx = 3
-feedTimeIdx = 4
-feedDilationIdx = 5
-feedStartIdx = 6
+width = max(len(devKeys), len(netKeys), len(feedKeys))
 
 endpoints = False
 networks = False
@@ -36,6 +32,63 @@ feedList = []
 networkDevices = {}
 
 netMap = {}
+
+
+def rtnCell(row, idx, req, key):
+    firstCell = "".join(row[0].split())
+    checkFirst = len(firstCell)>0
+    if key in idx:
+        pieces = row[idx[key]].split(',')
+        for idx in range(0, len(pieces)):
+            pieces[idx] = pieces[idx].strip()
+            pieces[idx] = pieces[idx].replace(" ","_")
+
+        value = ','.join(pieces) 
+
+        if checkFirst and key in req and len(value) == 0:
+            print(f"missing required value in cell {key}")
+            exit(1)
+        return value
+
+    return ''
+
+def findIdxes(row, keys, idxDict, required, skipFirst):
+    firstCell = 1 if skipFirst else 0
+
+    for idx in range(firstCell, len(row)):
+        cell = row[idx].replace('#','')
+        cell = cell.strip()
+        cell = cell.replace(' ','_')
+        if len(cell) == 0:
+            continue
+        if not cell in keys:
+            print(f"cell label {row[idx]} not recognized")
+            continue
+        idxDict[cell] = idx
+
+    # check that all columns required are present
+    missing = False
+    for req in required:
+        if req not in required:
+            print(f"required column {req} not found in label column")
+            missing = True
+    if missing:
+        exit(1) 
+
+
+
+def cleanRow(row):
+    rtn = []
+    poundSeen = False
+    for r in row:
+        if r.startswith('#!') or poundSeen:
+            r = ''             
+        elif len(rtn) > 0 and r.startswith('#'):
+            poundSeen = True
+            r = '' 
+        rtn.append(r)
+
+    return rtn
 
 def print_err(*a) : 
     print(*a, file=sys.stderr)
@@ -114,9 +167,9 @@ def is_valid_filepath(path):
 
 class NetCIDR():
     def __init__(self, row):
-        self.name  = row[netNameIdx]
-        self.intCIDR = row[netIntCIDRIdx]
-        self.extCIDR = row[netExtCIDRIdx]
+        self.name    = rtnCell(row, netIdx, netReq, 'name')
+        self.intCIDR = rtnCell(row, netIdx, netReq, 'internal_cidr')
+        self.extCIDR = rtnCell(row, netIdx, netReq, 'external_cidr')
 
     def validate(self):
         if not validateFlag:
@@ -179,10 +232,10 @@ class NetCIDR():
 
 class DeviceIP():
     def __init__(self, row):
-        self.name = row[devNameIdx]
-        self.network = row[devNetIdx]
-        self.intIP = row[devIntIPIdx]
-        self.extIP = row[devExtIPIdx]
+        self.name = rtnCell(row, devIdx, devReq, 'name')
+        self.network = rtnCell(row, devIdx, devReq, 'network')
+        self.intIP = rtnCell(row, devIdx, devReq, 'internal_ip')
+        self.extIP = rtnCell(row, devIdx, devReq, 'external_ip')
 
         if self.network not in networkDevices:
             networkDevices[self.network] = []
@@ -234,13 +287,13 @@ class DeviceIP():
 
 class Feed():
     def __init__(self, row):
-        self.name     = row[feedNameIdx]
-        self.active   = row[feedActiveIdx]
-        self.srctype  = row[feedSrcTypeIdx]
-        self.srcspec  = row[feedSrcSpecIdx]
-        self.time     = row[feedTimeIdx]
-        self.dilation = row[feedDilationIdx]
-        self.start    = row[feedStartIdx]
+        self.name     = rtnCell(row, feedIdx, feedReq, 'name')
+        self.active   = rtnCell(row, feedIdx, feedReq, 'active')
+        self.srctype  = rtnCell(row, feedIdx, feedReq, 'src_type')
+        self.srcspec  = rtnCell(row, feedIdx, feedReq, 'src_spec')
+        self.time     = rtnCell(row, feedIdx, feedReq, 'time')
+        self.dilation = rtnCell(row, feedIdx, feedReq, 'dilation')
+        self.start    = rtnCell(row, feedIdx, feedReq, 'start')
 
     def validate(self):
         if not validateFlag:
@@ -395,10 +448,7 @@ def main():
     yamlDir = args.yamlDir
     descDir = args.descDir
 
-    if args.validate is None:
-        validateFlag = False
-    else:
-        validateFlag = True
+    validateFlag = args.validate
 
     # make sure we have access to these directories
     test_dirs = (csvDir, yamlDir, descDir)
@@ -459,7 +509,8 @@ def main():
     networkCode = False
     feedCode    = False
     noneCode    = True
-    
+  
+    transition = False 
     with open(csv_input_file, newline='') as rf:
         csvrdr = csv.reader(rf)
         for raw in csvrdr:
@@ -467,12 +518,7 @@ def main():
             for v in raw:
                 row.append(v.strip())
 
-            if noneCode or deviceCode:
-                row = row[:devExtIPIdx+1]
-            elif networkCode: 
-                row = row[:netExtCIDRIdx+1]
-            else:
-                row = row[:feedStartIdx+1]
+            row = row[:width]
 
             if row[0].find('#') > -1:
                 continue
@@ -488,24 +534,23 @@ def main():
             rowTypes = ["Device", "Network", "Feed"]
             typeSeen = {"Device": False, "Network": False, "Feed": False}
 
-            codeTransition = False
             for rowtype in rowTypes:
                 if not typeSeen[rowtype] and rowtype == "Device" and row[0] == rowtype: 
                     deviceCode = True
                     networkCode = False
                     feedCode   = False
                     noneCode = False
-                    codeTransition = True
                     typeSeen[rowtype] = True
-                    break
+                    transition = True
+                    break 
 
                 if not typeSeen[rowtype] and rowtype == "Network" and row[0] == rowtype:
                     networkCode = True
                     deviceCode = False
                     feedCode   = False
                     noneCode = False
-                    codeTransition = True
                     typeSeen[rowtype] = True
+                    transition = True
                     break
 
                 if not typeSeen[rowtype] and rowtype == "Feed" and row[0] == rowtype:
@@ -513,23 +558,39 @@ def main():
                     deviceCode = False
                     feedCode   = True
                     noneCode = False
-                    codeTransition = True
                     typeSeen[rowtype] = True
                     break
 
-            if codeTransition:
-                codeTransition = False
+            if transition:
                 continue
 
             if deviceCode:
+                row = row[:len(devKeys)]
+                if transition:
+                    findIdxes(row, devKeys, devIdx, devReq, False) 
+                    transition = False
+                    continue
+
                 deviceList.append(DeviceIP(row))
                 continue
 
             if networkCode:
+                row = row[:len(netKeys)]
+                if transition:
+                    findIdxes(row, netKeys, netIdx, netReq, False) 
+                    transition = False
+                    continue
+
                 netList.append(NetCIDR(row))
                 continue
 
             if feedCode:
+                row = row[:len(feedKeys)]
+                if transition:
+                    findIdxes(row, feedKeys, feedIdx, feedReq, False) 
+                    transition = False
+                    continue
+
                 feedList.append(Feed(row))
                 continue
         

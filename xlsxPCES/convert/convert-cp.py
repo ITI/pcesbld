@@ -8,6 +8,7 @@ import sys
 import os
 import argparse
 import ipaddress
+import copy
 
 # Globals
 funcInstByName = {}
@@ -27,8 +28,8 @@ edgeMsg = {}
 #    "bckgrndLd":[], "transfer":[], "streamsrc":[], "streamdst":[], "metadata":[]}
 
 mcodes = {"processPckt":["default","processOp"], "finish":["default","finishOp"], "measure":["default","measure"], 
-    "srvRsp":["default"], "srvReq":["default", "request","return"], "transfer":["default"], "authReq":["default"], 
-    "bckgrndLd":[], "transfer":[], "metadata":[]}
+    "srvRsp":["default"], "srvReq":["default", "request","return"], "transfer":["default"], 
+    "transfer":[], "metadata":[]}
 
 messages = {}
 classFuncs = {}
@@ -45,92 +46,88 @@ cmpptnDesc = {}
 
 #pcesFuncClasses = ('srvReq', 'srvRsp', 'measure', 'start', 'feed', 'finish', 'bckgrndLd', 
 #                        'processPckt', 'transfer', 'streamsrc', 'streamdst', 'metadata')
+
 pcesFuncClasses = ('srvReq', 'srvRsp', 'measure', 'start', 'feed', 'finish', 'bckgrndLd', 
                         'processPckt', 'transfer', 'metadata')
 TimingCodeFuncs = []
 
-strmSrcIdx = {}
-strmSrcIdx['empty'] = 0
-strmSrcIdx['srccmpptn'] = 1
-strmSrcIdx['srclabel'] = len(strmSrcIdx)
-strmSrcIdx['dstcmpptn'] = len(strmSrcIdx)
-strmSrcIdx['dstlabel'] = len(strmSrcIdx)
-strmSrcIdx['name'] = len(strmSrcIdx)
-strmSrcIdx['pcktstrm'] = len(strmSrcIdx)
-strmSrcIdx['reqrate'] = len(strmSrcIdx)
-strmSrcIdx['msgtype'] = len(strmSrcIdx)
-strmSrcIdx['msglen'] = len(strmSrcIdx)
-strmSrcIdx['elastic'] = len(strmSrcIdx)
-strmSrcIdx['feed'] = len(strmSrcIdx)
-strmSrcIdx['start'] = len(strmSrcIdx)
-strmSrcIdx['volume'] = len(strmSrcIdx)
-strmSrcIdx['burstdist'] = len(strmSrcIdx)
-strmSrcIdx['flowmodel'] = len(strmSrcIdx)
-strmSrcIdx['pause'] = len(strmSrcIdx)
-strmSrcIdx['cycles'] = len(strmSrcIdx)
-strmSrcIdx['data'] = len(strmSrcIdx)
-strmSrcIdx['groups'] = len(strmSrcIdx)
-strmSrcIdx['trace'] = len(strmSrcIdx)
+width = 0
 
-strmDstIdx = {}
-strmDstIdx['empty'] = 0
-strmDstIdx['dstcmpptn'] = len(strmDstIdx)
-strmDstIdx['dstlabel'] = len(strmDstIdx)
-strmDstIdx['srccmpptn'] = len(strmDstIdx)
-strmDstIdx['srclabel'] = len(strmDstIdx)
-strmDstIdx['name'] = len(strmDstIdx)
-strmDstIdx['pcktstrm'] = len(strmDstIdx)
-strmDstIdx['data'] = len(strmDstIdx)
-strmDstIdx['groups'] = len(strmDstIdx)
-strmDstIdx['trace'] = len(strmDstIdx)
+ptnIdx = {}
+ptnKeys = ('cmpptn','type','func_label_class')
+ptnReq = ('cmpptn', 'func_label_class')
 
-MetaIdx = {}
-MetaIdx['cmpptn'] = 1
-MetaIdx['label'] = 2
-MetaIdx['remove'] = 3
-MetaIdx['name'] = 4
-MetaIdx['value'] = 5
-MetaIdx['trace'] = 6
-MetaIdx['groups'] = 7
-
-initRowLen = {}
-initRowLen['srvReq'] = 15
-srvReqPKeyIdx = 13
-srvReqPValueIdx = 14
-
-initRowLen['srvRsp'] = 12
-srvReqPKeyIdx = 10
-srvReqPValueIdx = 11
-
-initRowLen['measure'] = 11
-msrPKeyIdx = 9
-msrPValueVIdx = 10
-
-initRowLen['start'] = 12
-srtPKeyIdx = 10
-srtPValueIdx = 11
-
-initRowLen['feed'] = 11
-feedPKeyIdx = 9 
-feedPValueIdx = 10
-
-initRowLen['finish'] = 10
-finishPKeyIdx = 8
-finishPValueIdx = 9
-
-initRowLen['processPckt'] = 13
-prcsPcktPKeyIdx = 11
-prcsPcktPValueIdx = 12
-
-initRowLen['transfer'] = 13
-trnsfrPKeyIdx = 11
-trnsfrPValueIdx = 12
-
-initRowLen['metadata'] = 10
-metaPKeyIdx = 8
-metaPValueIdx = 9 
+width = max(width, len(ptnKeys))
 
 
+connIdx = {}
+connKeys = ('src_cmpptn', 'src_label', 'dst_cmpptn', 'dst_label','msg_type')
+connReq = ('src_cmpptn', 'src_label', 'dst_cmpptn', 'dst_label','msg_type')
+width = max(width, len(connKeys))
+
+classDict = {}
+
+srvReqIdx = {}
+srvReqKeys = ('cmpptn','label','trace','msg2mc', 'srv_cp', \
+    'srv_label', 'srv_op', 'rsp_op','groups','msg2msg','param')
+srvReqReq = ('cmpptn','label')
+classDict['srvReq'] = {'keys': srvReqKeys, 'idx': srvReqIdx , 'req':srvReqReq }
+width = max(width, len(srvReqKeys)+1)
+
+srvRspIdx = {}
+srvRspKeys = ('cmpptn','label','timing', 'direct_prefix', \
+        'trace', 'msg2mc','groups','param')
+srvRspReq = ('cmpptn','label')
+classDict['srvRsp'] = {'keys': srvRspKeys, 'idx': srvRspIdx, 'req': srvRspReq }
+width = max(width, len(srvRspKeys)+1)
+
+measureIdx = {}
+measureKeys = ('cmpptn', 'label', 'msr_name', 'msr_op', 'trace', 'msg2mc', \
+        'groups', 'param')
+measureReq = ('cmpptn', 'label', 'msr_name', 'msr_op') 
+classDict['measure'] = {'keys': measureKeys, 'idx': measureIdx, 'req': measureReq }
+width = max(width, len(measureKeys)+1)
+
+startIdx = {}
+startKeys = ('cmpptn', 'label', 'pckt_len', 'msg_len', 'msg_type', 'srt_time', 'data', \
+'trace', 'groups', 'param')
+startReq = ('cmpptn', 'label', 'pckt_len', 'msg_len', 'msg_type', 'srt_time')
+classDict['start'] = {'keys': startKeys, 'idx': startIdx, 'req': startReq }
+width = max(width, len(startKeys)+1)
+
+finishIdx = {}
+finishKeys = ('cmpptn', 'label', 'trace', 'msg2mc', 'data', 'groups', 'param')
+finishReq = ('cmpptn', 'label')
+classDict['finish'] = {'keys': finishKeys, 'idx': finishIdx, 'req': finishReq }
+width = max(width, len(finishKeys)+1)
+
+
+processPcktIdx = {}
+processPcktKeys = ('cmpptn', 'label', 'timing', 'trace', 'msg2mc', \
+    'accel_name', 'msg2msg', 'groups', 'param')
+processPcktReq = ('cmpptn', 'label','timing')
+classDict['processPckt'] = {'keys': processPcktKeys, 'idx': processPcktIdx, 'req': processPcktReq }
+
+width = max(width, len(processPcktKeys)+1)
+
+transferIdx = {}
+transferKeys = ('cmpptn', 'label', 'carried', 'xcp', 'xlabel', 'xmsg_type', 'trace', 'msg2mc', \
+    'groups', 'param')
+transferReq = ('cmpptn', 'label', 'carried', 'xcp', 'xlabel', 'xmsg_type')
+classDict['transfer'] = {'keys': transferKeys, 'idx': transferIdx, 'req': transferReq }
+width = max(width, len(transferKeys)+1)
+
+feedIdx = {}
+feedKeys = ('cmpptn', 'label', 'src_ip', 'dst_ip', 'msg_type', 'data', 'trace', 'groups', 'pkey', 'pvalue')
+feedReq = ('cmpptn', 'label', 'src_ip', 'dst_ip', 'msg_type') 
+classDict['feed'] = {'keys': feedKeys, 'idx': feedIdx, 'req': feedReq }
+width = max(width, len(feedKeys)+1)
+
+metaIdx = {}
+metaKeys = ('cmpptn', 'label', 'remove', 'add_data', 'trace', 'groups')
+metaReq = ('cmpptn', 'label')
+classDict['metadata'] = {'keys': metaKeys, 'idx': metaIdx, 'req': metaReq }
+width = max(width, len(metaKeys)+1)
 
 class FuncEdge:
     def __init__(self, cp, label, msgType):
@@ -160,7 +157,8 @@ class FuncInst:
         for edge in self.inEdges:
             if edge.msgType == msgType or msgType == "default":
                 return True, ""
-        return False, 'expected msg with type "{}" on cp "{}" function "{}" inedge'.format(msgType, self.cmpPtnName, self.funcName)
+        return False, 'expected msg with type "{}" on cp "{}" function "{}" inedge'.format(msgType, \
+            self.cmpPtnName, self.funcName)
 
     def validate(self):
         if not validateFlag:
@@ -169,14 +167,16 @@ class FuncInst:
         # no validation to be done on function name 
         if self.fnclassName in pcesFuncClasses:
             return True, ""
-        return False, 'in funcInst.validate function class "{}" not observed in pces'.format(self.fnclassName)
+        return False, 'in ({},{}).funcInst.validate function class "{}" not observed in pces'.format(
+            self.cmpPtnName, self.funcName, self.fnclassName)
   
 class CmpPtnInst:
     def __init__(self, name, cpType):
         self.name = name
         self.cpType = cpType
         self.funcInstList = []
-        self.services = {}
+        self.services = []
+
         cmpPtnInstDict[name] = self
         funcInstByName[name] = {}
         cmpPtnInstByName[name] = self
@@ -184,7 +184,6 @@ class CmpPtnInst:
     def addFunc(self, func):
         self.funcInstList.append(func)  
         funcInstByName[self.name][func.funcName] = func
-
  
     def addService(self, srvOp, funcDesc):
         pieces = funcDesc.split(',') 
@@ -195,9 +194,10 @@ class CmpPtnInst:
             cpName = ""
             funcName = pieces[0].strip()
 
-        self.services[srvOp] = (cpName, funcName)
+        srvCode = cpName+','+funcName+','+srvOp
+        #self.services[srvOp] = (cpName, funcName)
+        self.services.append(srvCode)
         srvOpDict[srvOp] = True
-
 
     def validate(self):
         if not validateFlag:
@@ -217,8 +217,9 @@ class CmpPtnInst:
         if len(self.services) > 0:
             # check that function codes for service are present
             #for _, srvFuncName in self.services.items():
-            for _, srvPair in self.services.items():
+            for _, srvCode in enumerate(self.services):
                 found = False
+                pieces = srvCode.split(',')
                 srvCPName = srvPair[0]
                 srvFuncName = srvPair[1]
                 if len(srvCPName) == 0:
@@ -261,18 +262,18 @@ class CmpPtnInst:
 
     def repDict(self):
         sd = {'cptype': self.cpType , 'name': self.name, 'funcs': [], 'edges': [],  \
-                    'extedges':[], 'services': {}}
+                    'extedges':[], 'services': []}
 
         for func in self.funcInstList:
             fd = {'class': func.fnclassName, 'label': func.funcName}
             sd['funcs'].append(fd)
 
-        for key, value in self.services.items():
-            sd['services'][key] = {'cp': value[0], 'label':value[1]}
+        for _, srvCode in enumerate(self.services):
+            sd['services'].append(srvCode) 
+            #sd['services'][key] = {'cp': value[0], 'label':value[1]}
 
         # go through all the edges listed in connectionsList and pick out those have this comp pattern as source
         for conn in connectionList:
-
             if conn.srcCP != self.name:
                 continue
 
@@ -293,13 +294,41 @@ class CmpPtnInst:
 
         return dd
 
+class Pattern():
+    def __init__(self, row):
+        self.cmpPtnName  = rtnCell(row, ptnIdx, ptnReq, 'cmpptn')
+        self.cmpPtnType  = rtnCell(row, ptnIdx, ptnReq, 'type')
+
+    def addFunc(self, func_label_class):
+        func_label  = "".join(func_label_class.split())
+        pieces = func_label.split(',')
+        if len(pieces) != 2:
+            print(f"pattern function/label/class cell {func_label} not properly formatted")
+            exit(1)
+
+        funcLabel = pieces[0].strip()
+        funcClass = pieces[1].strip()
+      
+        # cmpPtn may have a list of functions, we build the class instance only the first time
+        if len(funcLabel) > 0 and self.cmpPtnName not in cmpPtnInstDict:
+            cpi = CmpPtnInst(self.cmpPtnName, self.cmpPtnType)
+            cmpPtnInstDict[self.cmpPtnName] = cpi
+
+        # add the function described in the row
+        if len(funcLabel) > 0:
+            cmpPtnInstDict[self.cmpPtnName].addFunc( FuncInst(self.cmpPtnName, funcClass, funcLabel) )
+
+    def addService(self, srvOp, srvFunc):
+        if len(srvOp) > 0:
+            cmpPtnInstDict[self.cmpPtnName].addService(srvOp, srvFunc)
+
 class Connection():
-    def __init__(self, srcCP, dstCP, srcLabel, dstLabel, msgType):
-        self.srcCP = srcCP
-        self.dstCP = dstCP
-        self.srcLabel = srcLabel
-        self.dstLabel = dstLabel
-        self.msgType = msgType
+    def __init__(self, row):
+        self.srcCP = rtnCell(row, connIdx, connReq, 'src_cmpptn')
+        self.dstCP = rtnCell(row, connIdx, connReq, 'dst_cmpptn')
+        self.srcLabel = rtnCell(row, connIdx, connReq, 'src_label')
+        self.dstLabel = rtnCell(row, connIdx, connReq, 'dst_label')
+        self.msgType  = rtnCell(row, connIdx, connReq, 'msg_type')
 
         # add the in and out edges to the functions
         msgs = []
@@ -339,10 +368,10 @@ class Connection():
             src_cpfi.addOutEdge(self.dstCP, self.dstLabel, self.msgType)
         dst_cpfi.addInEdge(self.srcCP, self.srcLabel, self.msgType)
 
-        if srcCP != "*":
-            if srcCP not in messages:
-                messages[srcCP] = {}
-            messages[srcCP][self.msgType] = True
+        if self.srcCP != "*":
+            if self.srcCP not in messages:
+                messages[self.srcCP] = {}
+            messages[self.srcCP][self.msgType] = True
 
 
     def validate(self):
@@ -380,33 +409,52 @@ class Connection():
 class SrvReq:
     def __init__(self, row):
         self.fnclass = 'srvreq'
-        self.cmpptn = row[1]
-        self.label = row[2]
+        self.cmpptn = rtnCell(row, srvReqIdx, srvReqReq, 'cmpptn')
+        self.label  = rtnCell(row, srvReqIdx, srvReqReq, 'label')
         self.init = {}
-        self.init['trace']  = row[3] 
-        self.init['srvCP'] =  row[6] 
-        self.init['srvLabel'] = row[7]
-        self.init['srvOp'] = row[8] 
-        self.init['rspOp'] = row[9]
-        self.init['msg2mc'] = {} 
-        self.init['msg2msg'] = {} 
-        self.init['groups'] = []
-
-        self.init['pdict'] = {}
-        if len(row[srvReqPKeyIdx]) > 0:
-            key = row[srvReqPKeyIdx]
-            value = row[srcReqPValueIdx] 
-            self.init['pdict'][key] = str(value) 
+        self.init['trace']  = rtnCell(row, srvReqIdx, srvReqReq, 'trace')
+        self.init['srvCP']  = rtnCell(row, srvReqIdx, srvReqReq, 'srv_cp')
+        self.init['srvLabel']  = rtnCell(row, srvReqIdx, srvReqReq, 'srv_label')
+        self.init['srvOp']  = rtnCell(row, srvReqIdx, srvReqReq, 'srv_op')
+        self.init['rspOp']  = rtnCell(row, srvReqIdx, srvReqReq, 'rsp_op')
+        self.init['msg2mc']  = [] 
+        self.init['msg2msg'] = [] 
+        self.init['groups']  = []
 
     def addGroup(self, groupName):
+        groupName = cleanCell(groupName)
+        if len(groupName)==0:
+            return
         if 'groups' not in self.init:
             self.init['groups'] = []
         if groupName not in self.init['groups']:
             self.init['groups'].append(groupName)
 
-    def addPDictEntry(key, value):
+    def addParam(self, param):
+        param = cleanCell(param)
+        if len(param) == 0:
+            return
 
+        if 'param' not in self.init:
+            self.init['param'] = {}
+        if param not in self.init['param']:
+            self.init['param'].append(param)
 
+    def addMsg2MC(self, msg2mc):
+        msg2mc = cleanCell(msg2mc)
+        if len(msg2mc) == 0:
+            return
+
+        if msg2mc not in self.init['msg2mc']:
+            self.init['msg2mc'].append(msg2mc)
+
+    def addMsg2Msg(self, msg2msg):
+        msg2msg = cleanCell(msg2msg)
+        if len(msg2msg) == 0:
+            return
+        if msg2msg not in self.init['msg2msg']:
+            self.init['msg2msg'].append(msg2msg)
+        
     def validate(self):
         if not validateFlag:
             return True, ""
@@ -494,12 +542,6 @@ class SrvReq:
             return False, '\n'.join(msgs)
         return True, ""
 
-    def addMsg2MC(self, msgType, mc):
-        self.init['msg2mc'][msgType] = mc
-
-    def addMsg2Msg(self, msgTypeIn, msgTypeOut):
-        self.init['msg2msg'][msgTypeIn] = msgTypeOut 
-
     def serializeDict(self):
         self.init['trace']  = cnvrtBool(self.init['trace'])
         return self.init
@@ -507,25 +549,57 @@ class SrvReq:
 class SrvRsp:
     def __init__(self, row):
         self.fnclass = 'srvrsp'
-        self.cmpptn = row[1]
-        self.label = row[2]
-        self.init = {'timingcode': {}, 'directprefix':[], 'trace': row[6], 'msg2mc':{}, 'groups':[] }
- 
-    def addTimingCode(self, mc, tc):
-        self.init['timingcode'][mc] = tc
+        self.cmpptn = rtnCell(row, srvRspIdx, srvRspReq, 'cmpptn')
+        self.label = rtnCell(row, srvRspIdx, srvRspReq, 'label')
+
+        self.init = {'timing': {}, 'directprefix':[], 'trace': rtnCell(row, srvRspIdx, srvRspReq, 'trace'), 'msg2mc':{}, 'groups':[] }
 
     def addDirectPrefix(self, prefix):
         self.init['directprefix'].append(prefix)
 
     def addGroup(self, groupName):
-        if groupName not in self.init:
+        groupName = cleanCell(groupName)
+        if len(groupName)==0:
+            return
+        if 'groups' not in self.init:
+            self.init['groups'] = []
+        if groupName not in self.init['groups']:
             self.init['groups'].append(groupName)
 
+    def addParam(self, param):
+        param = cleanCell(param)
+        if len(param) == 0:
+            return
+
+        if 'param' not in self.init:
+            self.init['param'] = {}
+        if param not in self.init['param']:
+            self.init['param'].append(param)
+
+    def addMsg2MC(self, msg2mc):
+        msg2mc = cleanCell(msg2mc)
+        if len(msg2mc) == 0:
+            return
+
+        if msg2mc not in self.init['msg2mc']:
+            self.init['msg2mc'].append(msg2mc)
+
+    def addMsg2Msg(self, msg2msg):
+        msg2msg = cleanCell(msg2msg)
+        if len(msg2msg) == 0:
+            return
+        if msg2msg not in self.init['msg2msg']:
+            self.init['msg2msg'].append(msg2msg)
+        
+    def addTiming(self, timing):
+        timing = cleanCell(timing)
+        if timing not in self.init['timing']:
+            self.init['timing'].append(timing)
 
     def validate(self):
 
         # remember this function if it has an interesting timing code dictionary
-        if len(self.init['timingcode']) > 0:
+        if len(self.init['timing']) > 0:
             TimingCodeFuncs.append(self)
 
         if not validateFlag:
@@ -549,7 +623,11 @@ class SrvRsp:
             msgs.append(msg)
 
         # the key of timing code is inbound message type
-        for mc, fc in self.init['timingcode'].items():
+        for _, timingCode in enumerate(self.init['timing']):
+
+            # mc is the code passed in the message selecting the service
+            # fc is the lookup key 
+            mc, fc = timingCode.split(',') 
             # check if timing code key is the msgType on an input edge
             # to the function being initialized.  Not necessary if
             # the function is a server (type srvRsp) and the timing
@@ -565,7 +643,7 @@ class SrvRsp:
                     msg = 'srvRsp init cites function ({},{}) that does not exist'.format(self.cmpptn, self.label)
                     msgs.append(msg)
                 else: 
-                    if not (cpfi.fnclassName == 'srvRsp' and mc in cpi.services):
+                    if not cpfi.fnclassName == 'srvRsp':
                         ok, msg = cpfi.msgOnInEdge(mc)
                         if not ok:
                             msgs.append(msg)
@@ -579,13 +657,20 @@ class SrvRsp:
 
         return True, ""
 
-    def addMsg2MC(self, msgType, mc):
-        self.init['msg2mc'][msgType] = mc
-
     def repTC(self):
+        rep = {} 
+        rep['cmpptn'] = self.cmpptn
+        rep['label'] = self.label
+        rep['timing'] = []
+
+        for entry in self.init['timing']:
+            mc, tc = entry.split(',')
+            if entry not in rep['timing']:
+                rep['timing'].append(tc)
+
         self.init['cmpptn'] = self.cmpptn
         self.init['label'] = self.label
-        return self.init
+        return rep
 
     def serializeDict(self):
         self.init['trace'] = cnvrtBool(self.init['trace'])
@@ -594,16 +679,40 @@ class SrvRsp:
 class Measure:
     def __init__(self, row):
         self.fnclass = 'measure'
-        self.cmpptn = row[1]
-        self.label = row[2]
-        self.init = {'msrname': row[3], 'msrop': row[4], 'trace': row[5], 'msg2mc': {}, 'groups':[]}
+        self.cmpptn = rtnCell(row, measureIdx, measureReq, 'cmpptn')
+        self.label = rtnCell(row, measureIdx, measureReq, 'label')
+        msr_name = rtnCell(row, measureIdx, measureReq, 'msr_name')
+        msr_op = rtnCell(row, measureIdx, measureReq, 'msr_op')
+        trace = rtnCell(row, measureIdx, measureReq, 'trace')
+
+        self.init = {'msrname': msr_name, 'msrop': msr_op, 'trace': trace, 'msg2mc': [], 'groups':[], 'param': []}
 
     def addGroup(self, groupName):
+        groupName = cleanCell(groupName)
+        if len(groupName)==0:
+            return
         if 'groups' not in self.init:
             self.init['groups'] = []
         if groupName not in self.init['groups']:
             self.init['groups'].append(groupName)
 
+    def addParam(self, param):
+        param = cleanCell(param)
+        if len(param) == 0:
+            return
+
+        if 'param' not in self.init:
+            self.init['param'] = {}
+        if param not in self.init['param']:
+            self.init['param'].append(param)
+
+    def addMsg2MC(self, msg2mc):
+        msg2mc = cleanCell(msg2mc)
+        if len(msg2mc) == 0:
+            return      
+
+        if msg2mc not in self.init['msg2mc']:
+            self.init['msg2mc'].append(msg2mc)
 
     def validate(self):
         if not validateFlag:
@@ -618,7 +727,6 @@ class Measure:
             msg = 'Measure trace parameter "{}" needs to be a boolean'.format(self.init['trace'])
             msgs.append(msg)
 
-
         ok, msg = validateFuncInCP(self.cmpptn,  self.label, self.fnclass, "measure init validation")
         if not ok:
             msgs.append(msg)
@@ -628,45 +736,44 @@ class Measure:
 
         return True, ""
 
-    def addMsg2MC(self, msgType, mc):
-        self.init['msg2mc'][msgType] = mc
-
     def serializeDict(self):
         self.init['trace'] = cnvrtBool(self.init['trace'])
         return self.init
-
-def is_legal_ip_address(ip_string):
-  """
-  Tests if a string represents a legal IPv4 or IPv6 address.
-
-  Args:
-    ip_string: The string to be tested.
-
-  Returns:
-    True if the string is a legal IP address, False otherwise.
-  """
-  try:
-    ipaddress.ip_address(ip_string)
-    return True
-  except ValueError:
-    return False
 
 
 class Start:
     def __init__(self, row):
         self.fnclass = 'start'
-        self.cmpptn = row[1]
-        self.label = row[2]
+        self.cmpptn = rtnCell(row, startIdx, startReq, 'cmpptn')
+        self.label = rtnCell(row, startIdx, startReq, 'label')
+        pcktlen = rtnCell(row, startIdx, startReq, 'pckt_len')
+        msglen = rtnCell(row, startIdx, startReq, 'msg_len')
+        msg_type = rtnCell(row, startIdx, startReq, 'msg_type')
+        srt_time = rtnCell(row, startIdx, startReq, 'srt_time')
+        data = rtnCell(row, startIdx, startReq, 'data')
+        trace = rtnCell(row, startIdx, startReq, 'trace')
 
-        self.init = {'pcktlen': row[3], 'msglen': row[4], 'msgtype': row[5],
-                             'starttime': row[6], 'data': row[7], 
-                                'groups':[], 'trace': row[8]}
+        self.init = {'pcktlen': pcktlen, 'msglen': msglen, 'msgtype': msg_type, 'starttime': srt_time,
+            'data': data, 'groups':[], 'trace': trace, 'param': []}
 
     def addGroup(self, groupName):
+        groupName = cleanCell(groupName)
+        if len(groupName)==0:
+            return
         if 'groups' not in self.init:
             self.init['groups'] = []
         if groupName not in self.init['groups']:
             self.init['groups'].append(groupName)
+
+    def addParam(self, param):
+        param = cleanCell(param)
+        if len(param) == 0:
+            return
+
+        if 'param' not in self.init:
+            self.init['param'] = {}
+        if param not in self.init['param']:
+            self.init['param'].append(param)
 
     def validate(self):
         if not validateFlag:
@@ -729,19 +836,36 @@ class Start:
 class Feed:
     def __init__(self, row):
         self.fnclass = 'feed'
-        self.cmpptn = row[1].strip()
-        self.label = row[2].strip()
-        self.srcip = row[3].strip()
-        self.dstip = row[4].strip()
-        
-        self.init = {'srcip': self.srcip, 'dstip': self.dstip, 'msgtype': row[5], 'data': row[6], 
-             'groups':[], 'trace': row[7]}
+        self.cmpptn = rtnCell(row, feedIdx, feedReq, 'cmpptn')
+        self.label = rtnCell(row, feedIdx, feedReq, 'label')
+        self.srcip = rtnCell(row, feedIdx, feedReq, 'src_ip')
+        self.dstip = rtnCell(row, feedIdx, feedReq, 'dst_ip')
+      
+        msg_type = rtnCell(row, feedIdx, feedReq, 'msg_type')
+        data  = rtnCell(row, feedIdx, feedReq, 'data')
+        trace = rtnCell(row, feedIdx, feedReq, 'trace')
+      
+        self.init = {'srcip': self.srcip, 'dstip': self.dstip, 'msgtype': msg_type,
+            'data': data, 'groups':[], 'trace': trace}
 
     def addGroup(self, groupName):
+        groupName = cleanCell(groupName)
+        if len(groupName)==0:
+            return
         if 'groups' not in self.init:
             self.init['groups'] = []
         if groupName not in self.init['groups']:
             self.init['groups'].append(groupName)
+
+    def addParam(self, param):
+        param = cleanCell(param)
+        if len(param) == 0:
+            return
+
+        if 'param' not in self.init:
+            self.init['param'] = {}
+        if param not in self.init['param']:
+            self.init['param'].append(param)
 
     def validate(self):
         if not validateFlag:
@@ -838,16 +962,42 @@ class Feed:
 
 class Finish:
     def __init__(self, row):
+        fx = finishIdx
+        fr = finishReq
         self.fnclass  = 'finish'
-        self.cmpptn = row[1]
-        self.label = row[2]
-        self.init = {'trace': row[3], 'msg2mc': {}, 'data': row[6], 'groups':[]} 
+        self.cmpptn = rtnCell(row, fx, fr, 'cmpptn')
+        self.label  = rtnCell(row, fx, fr, 'label')
+        trace = rtnCell(row, fx, fr, 'trace')
+        data = rtnCell(row, fx, fr, 'data')
+
+        self.init = {'trace': trace, 'msg2mc': [], 'data': data, 'groups':[], 'param':[]} 
 
     def addGroup(self, groupName):
+        groupName = cleanCell(groupName)
+        if len(groupName)==0:
+            return
         if 'groups' not in self.init:
             self.init['groups'] = []
         if groupName not in self.init['groups']:
             self.init['groups'].append(groupName)
+
+    def addParam(self, param):
+        param = cleanCell(param)
+        if len(param) == 0:
+            return
+
+        if 'param' not in self.init:
+            self.init['param'] = {}
+        if param not in self.init['param']:
+            self.init['param'].append(param)
+
+    def addMsg2MC(self, msg2mc):
+        msg2mc = cleanCell(msg2mc)
+        if len(msg2mc) == 0:
+            return      
+
+        if msg2mc not in self.init['msg2mc']:
+            self.init['msg2mc'].append(msg2mc)
 
     def validate(self):
         if not validateFlag:
@@ -871,301 +1021,69 @@ class Finish:
 
         return True, ""
 
-    def addMsg2MC(self, msgType, mc):
-        self.init['msg2mc'][msgType] = mc
-
     def serializeDict(self):
         self.init['trace'] = cnvrtBool(self.init['trace'])
         self.init['data'] = str(self.init['data'])
         return self.init
 
-comment = '''
-class StreamSrc:
-    def __init__(self, row):
-        self.streamsrc = 'streamsrc'
-        self.init = {'groups': []}
-        for field, idx in strmSrcIdx.items():
-            if idx==0:
-                 continue
-
-            if field != 'groups':
-                self.init[field] = row[idx]
-            elif len(row[idx]) > 0:
-                self.init['groups'].append(row[idx])
-
-    def validate(self):
-        if not validateFlag:
-            return True, ""
-
-        msgs = []
-        if self.init['srccmpptn'] not in cmpPtnInstDict:
-            print_err('src cp name "{}" in StreamSrc not recognized'.format(self.init['srccmpptn']))
-            exit(1)
-
-        if self.init['dstcmpptn'] not in cmpPtnInstDict:
-            print_err('dst cp name "{}" in StreamSrc not recognized'.format(self.init['dstcmpptn']))
-            exit(1)
-
-        cmpptn = self.init['srccmpptn']
-        label  = self.init['srclabel']
-
-        ok, msg = validateFuncInCP(cmpptn, label, self.fnclass, 'StreamSrc names unknown stream label "{}"'.format(label))
-        if not ok:
-            msgs.append(msg)
-
-        cpi = cmpPtnInstByName[cmpptn]
-        if cpi is None:
-            msg = 'in StreamSrc no comp pattern with name "{}" is defined'.format(cmpptn)
-            msgs.append(msg)
-        else:
-            cpfi = cpi.getFuncInst(self.init['srclabel'])
-            if cpfi is None:
-                msg = 'in StreamSrc no function label "{}" in CP "{}"'.format(label, cmpptn)
-                msgs.append(msg)
-
-        cmpptn = self.init['dstcmpptn']
-        label  = self.init['dstlabel']
-
-        ok, msg = validateFuncInCP(cmpptn, label, self.fnclass, 'StreamSrc names unknown stream label "{}"'.format(label))
-        if not ok:
-            msgs.append(msg)
-
-        cpi = cmpPtnInstByName[cmpptn]
-        if cpi is None:
-            msg = 'in StreamSrc no comp pattern with name "{}" is defined'.format(cmpptn)
-            msgs.append(msg)
-        else:  
-            cpfi = cpi.getFuncInst(self.init['dstlabel'])
-            if cpfi is None:
-                msg = 'in StreamSrc no function label "{}" in CP "{}"'.format(label, cmpptn)
-                msgs.append(msg)
-
-        floats = ('reqrate', 'start', 'volume', 'pause')
-        for key in floats:
-            msg = ""
-            try:
-                x = float(self.init[key])
-                if x < 0.0:
-                    msg = 'StreamSrc {} "{}" needs to be non-negative'.format(key, x)
-            except: 
-                    msg = 'StreamSrc {} "{}" needs to be non-negative float'.format(key, self.init[key])
-               
-            if len(msg) > 0:
-                msgs.append(msg)
-
-        ints = ('msglen', 'cycles')
-        for key in ints:
-            msg = ""
-            if len(self.init[key])==0:
-                self.init[key]=0
-            try:
-                x = int(self.init[key])
-                if x < 0:
-                    msg = 'StreamSrc {} "{}" needs to be non-negative'.format(key, x)
-            except: 
-                    msg = 'StreamSrc {} "{}" needs to be non-negative int'.format(key, self.init[key])
-               
-            if len(msg) > 0:
-                msgs.append(msg)
-
-        bools = ('pcktstrm', 'elastic', 'trace')
-        for key in bools:
-            if not validateBool(self.init[key]):
-                msg = 'StreamSrc {} "{}" needs to be boolean'.format(key, self.init[key])
-                msgs.append(msg)
-
-
-        # with a flow model selection the code must be in {'const','exponential'}
-        if len(self.init['flowmodel']) > 0:
-            fm = self.init['flowmodel'].strip()
-            if fm not in {'const','exp','exponential','expon'}:   
-                msg = 'StreamSrc flowmodel code {} needs to be in ("const","exp","expon", "exponential")'.format(fm)
-                msgs.append(msg)
- 
-        if len(msgs) > 0:
-            return False, '\n'.join(msgs)
-
-        return True, ""
-
-    def addGroup(self, groupName):
-        if 'groups' not in self.init:
-            self.init['groups'] = []
-        if groupName not in self.init['groups']:
-            self.init['groups'].append(groupName)
-
-    def serializeDict(self):
-        self.init['trace'] = cnvrtBool(self.init['trace'])
-        self.init['pcktstrm'] = cnvrtBool(self.init['pcktstrm'])
-        self.init['elastic'] = cnvrtBool(self.init['elastic'])
-
-        floats = ('reqrate', 'start', 'volume', 'pause')
-        for key in floats:
-            if isinstance(self.init[key],str) and self.init[key].find('$') == -1:
-                self.init[key] = float(self.init[key])
-
-        ints = ('msglen', 'cycles')
-        for key in ints:
-            if isinstance(self.init[key],str) and self.init[key].find('$') == -1 and len(self.init[key]) > 0:
-                self.init[key] = int(self.init[key])
-            else:
-                self.init[key] = 0
-
-        return self.init
-
-class StreamDst:
-    def __init__(self, row):
-        self.fnclass = 'streamdst'
-        self.init = {'groups': []}
-        for field, idx in strmDstIdx.items():
-            if idx==0:
-                 continue
-            if field != 'groups':
-                self.init[field] = row[idx]
-            elif len(row[idx]) > 0:
-                self.init['groups'].append(row[idx])
-
-    def validate(self):
-        if not validateFlag:
-            return True, ""
-
-        msgs = []
-
-        if self.init['srccmpptn'] not in cmpPtnInstDict:
-            print_err('src cp name "{}" in StreamDst not recognized'.format(self.init['srccmpptn']))
-            exit(1)
-
-        if self.init['dstcmpptn'] not in cmpPtnInstDict:
-            print_err('dst cp name "{}" in StreamDst not recognized'.format(self.init['dstcmpptn']))
-            exit(1)
-
-        cmpptn = self.init['srccmpptn']
-        label  = self.init['srclabel']
-
-        ok, msg = validateFuncInCP(cmpptn, label, self.fnclass, 'StreamDst names unknown stream label "{}"'.format(label))
-        if not ok:
-            msgs.append(msg)
-
-        cpi = cmpPtnInstByName[cmpptn]
-        if cpi is None:
-            msg = 'in StreamDst no comp pattern with name "{}" is defined'.format(cmpptn)
-            msgs.append(msg)
-        else:  
-            cpfi = cpi.getFuncInst(self.init['srclabel'])
-            if cpfi is None:
-                msg = 'in StreamDst no function label "{}" in CP "{}"'.format(label, cmpptn)
-                msgs.append(msg)
-
-        cmpptn = self.init['dstcmpptn']
-        label  = self.init['dstlabel']
-
-        ok, msg = validateFuncInCP(cmpptn, label, self.fnclass, 'StreamDst names unknown stream label "{}"'.format(label))
-        if not ok:
-            msgs.append(msg)
-
-        cpi = cmpPtnInstByName[cmpptn]
-        if cpi is None:
-            msg = 'in StreamDst no comp pattern with name "{}" is defined'.format(cmpptn)
-            msgs.append(msg)
-        else:  
-            cpfi = cpi.getFuncInst(self.init['dstlabel'])
-            if cpfi is None:
-                msg = 'in StreamDst no function label "{}" in CP "{}"'.format(label, cmpptn)
-                msgs.append(msg)
-
-        bools = ('pcktstrm', 'trace')
-        for key in bools:
-            if not validateBool(self.init[key]):
-                msg = 'StreamDst {} "{}" needs to be boolean'.format(key, self.init[key])
-                msgs.append(msg)
-
-        if len(msgs) > 0:
-            return False, '\n'.join(msgs)
-
-        return True, ""
-
-    def addGroup(self, groupName):
-        if 'groups' not in self.init:
-            self.init['groups'] = []
-        if groupName not in self.init['groups']:
-            self.init['groups'].append(groupName)
-
-    def serializeDict(self):
-        self.init['trace'] = cnvrtBool(self.init['trace'])
-        self.init['pcktstrm'] = cnvrtBool(self.init['pcktstrm'])
-        return self.init
-
-class BckgrndLd:
-    def __init__(self, row):
-        self.fnclass = 'bckgrnld'
-        self.cmpptn = row[1]
-        self.label = row[2]
-        self.init = {'bckgrndfunc': row[3], 'bckgrndrate': row[4], 
-                         'bckgrndsrv': row[5], 'trace': row[6], 'msg2mc': {}, 'groups':[]} 
-
-    def addGroup(self, groupName):
-        if 'groups' not in self.init:
-            self.init['groups'] = []
-        if groupName not in self.init['groups']:
-            self.init['groups'].append(groupName)
-
-    def validate(self):
-        if not validateFlag:
-            return True, ""
-
-        if self.cmpptn not in cmpPtnInstDict:
-            print_err('cp name "{}" in BckgrndLd not recognized'.format(self.cmpptn))
-            exit(1)
-
-        msgs = []
-        ok, msg = validateFuncInCP(self.init['cmpptn'], self.init['label'], self.fnclass, "bckgrndLd init validation")
-        if not ok:
-            msgs.append(msg)
-  
-        if len(self.init['bckgrndrate']) > 0:
-            bgr = self.init['bckgrndrate']
-            msg = 'bckgrndLd initialization parameter bckgrndrate "{}" needs to be non-negative float'.format(bgr)
-            if not bgr.isnumeric():
-                msgs.append(msg)
-            elif float(bgr) < 0.0:
-                msgs.append(msg)
-
-        if not validateBool(self.init['trace']):
-            msg = 'bckgrndLd initialization parameter trace "{}" needs to be boolean'.format(self.init['trace'])
-            msgs.append(msg)
- 
-        if len(msgs) > 0:
-            return False, '\n'.join(msgs)
-        
-
-        return True, ""
-
-    def addMsg2MC(self, msgType, mc):
-        self.init['msg2mc'][msgType] = mc
-
-    def serializeDict(self):
-        if not self.init['bckgrndrate']:
-            self.init['bckgrndrate'] = float(self.init['bckgrndrate'])
-        self.init['trace'] = cnvrtBool(self.init['trace'])
-        return self.init
-'''
-
 class ProcessPckt:
     def __init__(self, row):
+        px = processPcktIdx
+        pr = processPcktReq
         self.fnclass = 'processpckt'
-        self.cmpptn = row[1]
-        self.label = row[2]
-        self.init = {'timingcode': {}, 
-                         'accelname': row[8], 'trace': row[5], 'msg2mc': {}, 'msg2msg': {}, 'groups':[]}
+        self.cmpptn = rtnCell(row, px, pr, 'cmpptn')
+        self.label = rtnCell(row, px, pr, 'label')
+        accel_name = rtnCell(row, px, pr, 'accel_name')
+        trace = rtnCell(row, px, pr, 'trace')
+        
+        self.init = {'timing': [], 
+            'accelname': accel_name, 'trace': trace, 'msg2mc': [], 'msg2msg': [], 'groups':[], 'param':[]}
 
+
+    def addParam(self, param):
+        param = cleanCell(param)
+        if len(param) == 0:
+            return
+
+        if 'param' not in self.init:
+            self.init['param'] = {}
+        if param not in self.init['param']:
+            self.init['param'].append(param)
+
+    def addMsg2MC(self, msg2mc):
+        msg2mc = cleanCell(msg2mc)
+        if len(msg2mc) == 0:
+            return
+        
+        if msg2mc not in self.init['msg2mc']:
+            self.init['msg2mc'].append(msg2mc)
+        
+    def addMsg2Msg(self, msg2msg):
+        msg2msg = cleanCell(msg2msg)
+        if len(msg2msg) == 0:
+            return
+        if msg2msg not in self.init['msg2msg']:
+            self.init['msg2msg'].append(msg2msg)
+
+    def addTiming(self, timingCode):
+        timingCode = cleanCell(timingCode)
+        if len(timingCode) == 0:
+            return
+        if timingCode not in self.init['timing']:
+            self.init['timing'].append(timingCode)
+   
     def addGroup(self, groupName):
+        groupName = cleanCell(groupName)
+        if len(groupName)==0:
+            return
         if 'groups' not in self.init:
             self.init['groups'] = []
         if groupName not in self.init['groups']:
             self.init['groups'].append(groupName)
-        
+ 
     def validate(self):
         # remember this function if it has an interesting timing code dictionary
-        if len(self.init['timingcode']) > 0:
+        if len(self.init['timing']) > 0:
             TimingCodeFuncs.append(self)
 
         if not validateFlag:
@@ -1197,7 +1115,8 @@ class ProcessPckt:
         if len(msgs) > 0:
             return False, '\n'.join(msgs)
 
-        for mc in self.init['timingcode']:
+        for timingCode in self.init['timing']:
+            mc, _ = timingCode.split(',')
             # check if timing code key is the msgType on an input edge
             # to the function being initialized.
             ok, msg = cpfi.msgOnInEdge(mc)
@@ -1209,20 +1128,20 @@ class ProcessPckt:
 
         return True, ""
 
-
-    def addTimingCode(self, mc, tc):
-        self.init['timingcode'][mc] = tc
-
-    def addMsg2MC(self, msgType, mc):
-        self.init['msg2mc'][msgType] = mc
-
-    def addMsgM2sg(self, msgTypeIn, msgTypeOut):
-        self.init['msg2msg'][msgTypeIn] = msgTypeOut
-
     def repTC(self):
+        rep = {} 
+        rep['cmpptn'] = self.cmpptn
+        rep['label'] = self.label
+        rep['timing'] = []
+
+        for entry in self.init['timing']:
+            mc, tc = entry.split(',')
+            if entry not in rep['timing']:
+                rep['timing'].append(tc)
+
         self.init['cmpptn'] = self.cmpptn
         self.init['label'] = self.label
-        return self.init
+        return rep
 
     def serializeDict(self):
         self.init['trace'] = cnvrtBool(self.init['trace'])
@@ -1230,20 +1149,47 @@ class ProcessPckt:
 
 class Transfer:
     def __init__(self, row):
+        tx = transferIdx
+        tr = transferReq
         self.fnclass = 'transfer'
-        self.cmpptn = row[1]
-        self.label = row[2]
-        self.init = {'carried': row[3], 
-                         'xcp': row[4], 'xlabel': row[5], 'xmsgtype': row[6],
-                        'trace': row[7], 'msg2mc': {}, 'groups':[] }
+        self.cmpptn = rtnCell(row, tx, tr, 'cmpptn')
+        self.label = rtnCell(row, tx, tr, 'label')
+        carried  = rtnCell(row, tx, tr, 'carried')
+        xcp = rtnCell(row, tx, tr, 'xcp')
+        xlabel = rtnCell(row, tx, tr, 'xlabel')
+        xmsgtype = rtnCell(row, tx, tr, 'xmsg_type')
+        trace = rtnCell(row, tx, tr, 'trace')
+
+        self.init = {'carried': carried, 'xcp': xcp, 'xlabel':xlabel, 'xmsgtype': xmsgtype,
+            'trace': trace, 'msg2mc': [], 'groups':[], 'param':[] }
 
     def addGroup(self, groupName):
+        groupName = cleanCell(groupName)
+        if len(groupName)==0:
+            return
         if 'groups' not in self.init:
             self.init['groups'] = []
         if groupName not in self.init['groups']:
             self.init['groups'].append(groupName)
-        
+   
+    def addParam(self, param):
+        param = cleanCell(param)
+        if len(param) == 0:
+            return
 
+        if 'param' not in self.init:
+            self.init['param'] = {}
+        if param not in self.init['param']:
+            self.init['param'].append(param)
+
+    def addMsg2MC(self, msg2mc):
+        msg2mc = cleanCell(msg2mc)
+        if len(msg2mc) == 0:
+            return
+        
+        if msg2mc not in self.init['msg2mc']:
+            self.init['msg2mc'].append(msg2mc)
+        
     def validate(self):
         if not validateFlag:
             return True, ""
@@ -1282,9 +1228,6 @@ class Transfer:
 
         return True, ""
 
-    def addMsg2MC(self, msgType, mc):
-        self.init['msg2mc'][msgType] = mc
-
     def serializeDict(self):
         self.init['trace']   = cnvrtBool(self.init['trace'])
         self.init['carried'] = cnvrtBool(self.init['carried'])
@@ -1292,19 +1235,26 @@ class Transfer:
 
 class MetaData:
     def __init__(self, row):
+        mx = metaIdx
+        mr = metaReq
         self.fnclass = 'metadata'
-        self.cmpptn = row[MetaIdx['cmpptn']]
-        self.label = row[MetaIdx['label']]
+        self.cmpptn = rtnCell(row, mx, mr, 'cmpptn')
+        self.label = rtnCell(row, mx, mr, 'label')
+        trace = rtnCell(row, mx, mr, 'trace')
         
-        self.init = {'remove':[], 'metadict':{}, 'trace':row[MetaIdx['trace']], 'groups':[]}
+        self.init = {'remove':[], 'add_data':[], 'trace':trace, 'groups':[]}
 
     def addGroup(self, groupName):
+        groupName = cleanCell(groupName)
+
+        if len(groupName) == 0:
+            return
+
         if 'groups' not in self.init:
             self.init['groups'] = []
         if groupName not in self.init['groups']:
             self.init['groups'].append(groupName)
         
-
     def validate(self):
         if not validateFlag:
             return True, ""
@@ -1326,12 +1276,6 @@ class MetaData:
             return False, '\n'.join(msgs)
 
         return True, ""
-
-    def addMetaDict(self, metaName, metaData):
-        self.init['metadict'][metaName] = metaData
-
-    def addMetaRm(self, metaName):
-        self.init['remove'].append(metaName)
 
     def serializeDict(self):
         self.init['trace']   = cnvrtBool(self.init['trace'])
@@ -1499,7 +1443,7 @@ def validateInitializations(initClassDict):
         if cmpPtnName not in initClassDict:
             msgs.append('comp pattern "{}" has no initializations for its functions'.format(cmpPtnName))
             continue
-    
+   
         for func in cmpPtnInst.funcInstList:
             if func.funcName not in initClassDict[cmpPtnName]:
                 msgs.append('comp pattern "{}" function "{}" has no initializations for its functions'.format(cmpPtnName, func.funcName))
@@ -1529,14 +1473,89 @@ def directoryAccessible(path):
 
 def cleanRow(row):
     rtn = []
+    poundSeen = False
     for r in row:
-        if r.startswith('#!'):
+        if r.startswith('#!') or poundSeen:
             r = ''             
         elif len(rtn) > 0 and r.startswith('#'):
-            break
+            poundSeen = True
+            r = '' 
         rtn.append(r)
 
     return rtn
+
+def cleanCell(cell):
+    pieces = cell.split(',')
+    for idx in range(0, len(pieces)):
+        p = pieces[idx].strip()
+        p = p.replace(' ','_')
+        pieces[idx] = p
+    return ','.join(pieces)
+
+
+def rtnCell(row, idx, req, key):
+    firstCell = "".join(row[0].split())
+    checkFirst = len(firstCell)>0
+    if key in idx:
+        value = cleanCell(row[idx[key]])
+        if checkFirst and key in req and len(value) == 0:
+            print(f"missing required value in cell {key}")
+            exit(1)
+        return value
+
+    return ''
+
+def findIdxes(row, keys, idxDict, required, skipFirst):
+    firstCell = 1 if skipFirst else 0
+
+    for idx in range(firstCell, len(row)):
+        cell = row[idx].replace('#','')
+        cell = cell.strip()
+        cell = cell.replace(' ','_')
+        if len(cell) == 0:
+            continue
+        if not cell in keys:
+            print(f"cell label {row[idx]} not recognized")
+            continue
+        idxDict[cell] = idx
+
+    # check that all columns required are present
+    missing = False
+    for req in required:
+        if req not in required:
+            print(f"required column {req} not found in label column")
+            missing = True
+    if missing:
+        exit(1) 
+
+def addInitClass(cmpPtnName, funcLabel, func):
+    if len(cmpPtnName.strip()) == 0 or len(funcLabel.strip()) == 0:
+        return
+
+    if cmpPtnName not in initClassDict:
+        initClassDict[cmpPtnName] = {}
+    initClassDict[cmpPtnName][funcLabel] = func
+
+def assignListItem(value, tgtList):
+    if len(value) > 0:
+        tgtList.append(value)    
+
+def is_legal_ip_address(ip_string):
+  """
+  Tests if a string represents a legal IPv4 or IPv6 address.
+
+  Args:
+    ip_string: The string to be tested.
+
+  Returns:
+    True if the string is a legal IP address, False otherwise.
+  """
+  try:
+    ipaddress.ip_address(ip_string)
+    return True
+  except ValueError:
+    return False
+
 
 def main():
     global mcodes, validateFlag, initClassDict
@@ -1591,10 +1610,7 @@ def main():
     yamlDir = args.yamlDir
     descDir = args.descDir
 
-    if not args.validate:
-        validateFlag = False
-    else:
-        validateFlag = True
+    validateFlag = args.validate
 
     # make sure we have access to these directories
     test_dirs = (csvDir, yamlDir, descDir)
@@ -1638,52 +1654,6 @@ def main():
     patterns = False
     initializations = False
 
-    patternsDict = {}
-    ptnNameIdx = 0
-    ptnTypeIdx = 1
-    funcClassIdx = 2
-    funcLabelIdx = 3
-    srvOpIdx = 4
-    srvFuncIdx = 5
-
-    srcCPIdx = 0
-    dstCPIdx = 1
-    srcLabelIdx = 2
-    dstLabelIdx = 3
-    msgTypeIdx = 4
-
-
-    Msg2MCIdx = {}
-    Msg2MCIdx['srvReq'] = 5 
-    Msg2MCIdx['srvRsp'] = 7
-    Msg2MCIdx['measure'] = 6
-    Msg2MCIdx['finish'] = 4
-    Msg2MCIdx['bckgrndLd'] = 7
-    Msg2MCIdx['processPckt'] = 7
-    Msg2MCIdx['transfer'] = 8
-
-    Msg2MsgIdx = {}
-    Msg2MsgIdx['srvReq'] = 11
-    Msg2MsgIdx['processPckt'] = 9
-   
-    srvRspDirectIdx = 5
-    srvRspTCIdx = 3
-
-    GroupsIdx = {}
-    GroupsIdx['srvReq'] = 13
-    GroupsIdx['srvRsp'] = 9
-    GroupsIdx['measure'] = 8
-    GroupsIdx['start'] = 10
-    GroupsIdx['feed'] = 7
-    GroupsIdx['finish'] = 7
-    GroupsIdx['bckgrndld'] = 9
-    GroupsIdx['processPckt'] = 11
-    GroupsIdx['transfer'] = 10
-    GroupsIdx['streamsrc'] = strmSrcIdx['groups']
-    GroupsIdx['streamdst'] = strmDstIdx['groups']
-    GroupsIdx['metadata'] = MetaIdx['groups']
-
-
     with open(cpuOpsDesc_input_file,'r') as rf:
         cpuOps = json.load(rf)
 
@@ -1700,16 +1670,13 @@ def main():
     with open(csv_input_file, newline='') as rf:
         csvrdr = csv.reader(rf)
         lineNum = 0
+        transition = False
         for raw in csvrdr:
             row = []
             for v in raw:
                 row.append(v.strip())
 
-            if row[0].find('###') > -1:
-                if initializations:
-                    pieces = row[0].split()
-                    className = pieces[1] 
-                continue
+            row = row[:width]
 
             row = cleanRow(row)
 
@@ -1726,7 +1693,7 @@ def main():
 
             if row[0].find("Patterns") > -1:
                 patterns = True
-                maxCols = 6 
+                maxCol = len(ptnKeys) 
                 cmpPtnLabel = ''
                 cmpPtnName = ''
                 cmpPtnType = ''
@@ -1734,6 +1701,7 @@ def main():
                 funcLabel = ''
                 srvOp = ''
                 srvFunc = ''
+                transition = True
                 continue
             
             if row[0].find("Connections") > -1:
@@ -1743,11 +1711,12 @@ def main():
                 if not valid:
                     print_err(msg)
                     exit(1)
-                maxCols = 5
+                maxCol = len(connKeys)
 
                 # validate the cmpPtns
                 patterns = False
                 connections = True
+                transition = True
                 srcCP = ''
                 dstCP = ''
                 srcLabel = ''
@@ -1757,187 +1726,258 @@ def main():
 
             if row[0].find("Initializations") > -1:
                 initializations = True
-                maxCols = len(strmSrcIdx)
+                maxCol = width+1
                 patterns = False
                 connections = False
                 className = ''
+                transition = True
                 continue
 
-            row = row[:maxCols]
-            
             if patterns:
-                if len(row[ptnNameIdx]) > 0:
-                    cmpPtnName = row[ptnNameIdx]
+                if transition and len(row[0]) == 0:
+                    continue
 
-                if len(row[ptnTypeIdx]) > 0:
-                    cmpPtnType = row[ptnTypeIdx]
+                if transition:
+                    findIdxes(row, ptnKeys, ptnIdx, ptnReq, False)
+                    maxCol = len(ptnKeys)
+                    transition = False
+                    continue
 
-                funcClass = row[funcClassIdx].strip()
-                funcLabel = row[funcLabelIdx].strip()
-                srvOp = row[srvOpIdx].strip()
-                srvFunc = row[srvFuncIdx].strip()
+                row = row[:maxCol+1]
 
-                # cmpPtn may have a list of functions, we build the class instance only the first time
-                if cmpPtnName not in cmpPtnInstDict:
-                    cpi = CmpPtnInst(cmpPtnName,cmpPtnType)
-                    cmpPtnInstDict[cmpPtnName] = cpi
+                cmpptn = rtnCell(row, ptnIdx, ptnReq, 'cmpptn')
 
-                # add the function described in the row
-                if len(funcLabel) > 0:
-                    cmpPtnInstDict[cmpPtnName].addFunc( FuncInst(cmpPtnName, funcClass, funcLabel) )
-                if len(srvOp) > 0:
-                    cmpPtnInstDict[cmpPtnName].addService(srvOp, srvFunc)
+                if len(cmpptn) > 0:
+                    patternInit = Pattern(row)
+
+                func_label_class = rtnCell(row, ptnIdx, ptnReq, 'func_label_class')
+                if len(func_label_class) > 0:
+                    patternInit.addFunc(func_label_class)
+
+                srvOp = rtnCell(row, ptnIdx, ptnReq, 'srv_op')
+                srvLabel = rtnCell(row, ptnIdx, ptnReq, 'srv_label')
+                if len(srvOp) > 0 and len(srvLabel) > 0:
+                    patternInit.addService(srvOp, srvLabel) 
 
                 continue
     
             if connections:
-                if len(row[srcCPIdx]) > 0:
-                    srcCP = row[srcCPIdx]
+                if transition and len(row[0]) == 0:
+                    continue
 
-                if len(row[dstCPIdx]) > 0:
-                    dstCP = row[dstCPIdx]
+                if transition:
+                    findIdxes(row, connKeys, connIdx, connReq, False)
+                    maxCol = len(connKeys)
+                    transition = False
+                    continue
 
-                if len(row[srcLabelIdx]) > 0:
-                    srcLabel = row[srcLabelIdx]
-                else:
-                    srcLabel = ""
+                row = row[:maxCol+1]
 
-                if len(row[dstLabelIdx]) > 0:
-                    dstLabel = row[dstLabelIdx]
-                else:
-                    dstLabel = ""
-
-                if len(row[msgTypeIdx]) > 0:
-                    msgType = row[msgTypeIdx]
-                else:
-                    msgType = ""
-
-                connectionList.append(Connection(srcCP, dstCP, srcLabel, dstLabel, msgType))
+                connectionList.append(Connection(row))
                 continue
-
 
             if initializations:
                 if len(row[0]) > 0 and className != row[0]:
                     # new class. N.B. we otherwise 'coast' maintaining the previous one
-                    className = row[0].strip()
-              
-                row = row[:initRowLen[className]]    
+                    pieces = row[0].split()
+                    if pieces[1].lower() == 'class':
+                        className = pieces[0].strip()
+                        if className in classDict:
+                            findIdxes(row, classDict[className]['keys'], classDict[className]['idx'], classDict[className]['req'], True) 
 
-                # notice that an empty cell means that cmpPtnName will be the previous non-empty 
-                # entry 
-                if len(row[1]) > 0:
-                    cmpPtnName = row[1]
-                if len(row[2]) > 0:
-                    funcLabel = row[2]
+                        maxCol = len(classDict[className]['keys'])+2
+
+                        cmpPtnName = row[classDict[className]['idx']['cmpptn']].strip()
+                        funcLabel  = row[classDict[className]['idx']['label']].strip()
+
+                        startClass = True
+
+                        continue
+
+                row = row[:maxCol+1]
 
                 if className == 'srvReq':
-                        # save the initialization block in a way we can find it given the 
-                        # cmpPtnInst name and the function label
-                        if cmpPtnName not in initClassDict:
-                           initClassDict[cmpPtnName] = {}
-
-                        if len(row[1]) > 0:
+                        if startClass:
                             # first time creates the class
-                            initClassDict[cmpPtnName][funcLabel] = SrvReq(row)
-                            
+                            srvReqInit = SrvReq(row)
+                            startClass = False
+
+                        cmpPtnName = rtnCell(row, srvReqIdx, srvReqReq, 'cmpptn')  
+                        funcLabel  = rtnCell(row, srvReqIdx, srvReqReq, 'label')  
+                        addInitClass(cmpPtnName, funcLabel, srvReqInit)
+
+                        msg2mc = rtnCell(row, srvReqIdx, srvReqReq, 'msg2mc')
+                        assignListItem(msg2mc, srvReqInit.init['msg2mc'])
+
+                        msg2msg = rtnCell(row, srvReqIdx, srvReqReq, 'msg2msg')
+                        assignListItem(msg2msg, srvReqInit.init['msg2msg'])
+
+                        param = rtnCell(row, srvReqIdx, srvReqReq, 'param')
+                        assignListItem(param, srvReqInit.init['param'])
+
+                        group = rtnCell(row, srvReqIdx, srvReqReq, 'groups')
+                        assignListItem(group, srvReqInit.init['groups'])
+
                 elif className == 'srvRsp': 
-                        if cmpPtnName not in initClassDict:
-                           initClassDict[cmpPtnName] = {}
-
                         # srvRsp carries a map so we treat its initialization differently
-                        if len(row[1]) > 0:
+                        if startClass:
                             # first time creates the class
-                            initClassDict[cmpPtnName][funcLabel] = SrvRsp(row)
+                            srvRspInit = SrvRsp(row)
+                            startClass = False
 
-                        if len(row[srvRspTCIdx]) > 0:    
-                            tcIdx = srvRspTCIdx
-                            # after the first row we'll still have srvRspVar from the previous row 
-                            initClassDict[cmpPtnName][funcLabel].addTimingCode(row[tcIdx], row[tcIdx+1])
-                      
-                        if len(row[srvRspDirectIdx]) > 0: 
-                            dpIdx = srvRspDirectIdx
-                            initClassDict[cmpPtnName][funcLabel].addDirectPrefix(row[dpIdx])
+                        cmpPtnName = rtnCell(row, srvRspIdx, srvRspReq, 'cmpptn')  
+                        funcLabel  = rtnCell(row, srvRspIdx, srvRspReq, 'label')  
+                        addInitClass(cmpPtnName, funcLabel, srvRspInit)
+
+                        msg2mc = rtnCell(row, srvRspIdx, srvRspReq, 'msg2mc')
+                        assignListItem(msg2mc, srvRspInit.init['msg2mc'])
+
+                        msg2msg = rtnCell(row, srvRspIdx, srvRspReq, 'msg2msg')
+                        assignListItem(msg2msg, srvRspInit.init['msg2msg'])
+
+                        param = rtnCell(row, srvRspIdx, srvRspReq, 'param')
+                        assignListItem(param, srvRspInit.init['param'])
+        
+                        group = rtnCell(row, srvRspIdx, srvRspReq, 'groups')
+                        assignListItem(group, srvRspInit.init['groups'])
+
+                        timing = rtnCell(row, srvRspIdx, srvRspReq, 'timing')
+                        assignListItem(timing, srvRspInit.init['timing'])
+
+                        directprefix = rtnCell(row, srvRspIdx, srvRspReq, 'directprefix')
+                        assignListItem(directprefix, srvRspInit.init['directprefix'])   
 
                 elif className == 'processPckt': 
-                        if cmpPtnName not in initClassDict:
-                           initClassDict[cmpPtnName] = {}
+                        if startClass:
+                            processPcktInit = ProcessPckt(row)
+                            startClass = False
 
-                        if len(row[1]) > 0:
-                            initClassDict[cmpPtnName][funcLabel] = ProcessPckt(row)
+                        cmpPtnName = rtnCell(row, processPcktIdx, processPcktReq, 'cmpptn')  
+                        funcLabel  = rtnCell(row, processPcktIdx, processPcktReq, 'label')  
+                        addInitClass(cmpPtnName, funcLabel, processPcktInit)
 
-                        if len(row[3]) > 0:
-                            initClassDict[cmpPtnName][funcLabel].addTimingCode(row[3], row[4])
+                        msg2mc = rtnCell(row, processPcktIdx, processPcktReq, 'msg2mc')
+                        assignListItem(msg2mc, processPcktInit.init['msg2mc'])
 
+                        msg2msg = rtnCell(row, processPcktIdx, processPcktReq, 'msg2msg')
+                        assignListItem(msg2msg, processPcktInit.init['msg2msg'])
+
+                        param = rtnCell(row, processPcktIdx, processPcktReq, 'param')
+                        assignListItem(param, processPcktInit.init['param'])
+
+                        group = rtnCell(row, processPcktIdx, processPcktReq, 'groups')
+                        assignListItem(group, processPcktInit.init['groups'])
+
+                        timing = rtnCell(row, processPcktIdx, processPcktReq, 'timing')
+                        assignListItem(timing, processPcktInit.init['timing'])
+                                                                                                                                                   
                 elif className == 'transfer': 
-                        if cmpPtnName not in initClassDict:
-                           initClassDict[cmpPtnName] = {}
+                        if startClass:
+                            transferInit = Transfer(row)
+                            startClass = False
+ 
+                        cmpPtnName = rtnCell(row, transferIdx, transferReq, 'cmpptn')  
+                        funcLabel  = rtnCell(row, transferPcktIdx, transferReq, 'label')  
+                        addInitClass(cmpPtnName, funcLabel, transferInit)
 
-                        if len(row[1]) > 0:
-                            initClassDict[cmpPtnName][funcLabel] = Transfer(row)
-                    
+                        msg2mc = rtnCell(row, transferIdx, transferReq, 'msg2mc')
+                        assignListItem(msg2mc, transferInit.init['msg2mc'])
+
+                        msg2msg = rtnCell(row, transferIdx, transferReq, 'msg2msg')
+                        assignListItem(msg2msg, transferInit.init['msg2msg'])
+
+                        param = rtnCell(row, transferIdx, transferReq, 'param')
+                        assignListItem(param, transferInit.init['param'])
+
+                        group = rtnCell(row, transferIdx, transferReq, 'groups')
+                        assignListItem(group, transferInit.init['groups'])
+
+                        timing = rtnCell(row, transferIdx, transferReq, 'timing')
+                        assignListItem(timing, transferInit.init['timing'])
+                                                                                                                                                   
                 elif className == 'measure': 
-                        if cmpPtnName not in initClassDict:
-                           initClassDict[cmpPtnName] = {}
+                        if startClass:
+                            measureInit = Measure(row)
+                            startClass = False
+ 
+                        cmpPtnName = rtnCell(row, measureIdx, measureReq, 'cmpptn')  
+                        funcLabel  = rtnCell(row, measureIdx, measureReq, 'label')  
+                        addInitClass(cmpPtnName, funcLabel, measureInit)
 
-                        initClassDict[cmpPtnName][funcLabel] = Measure(row)
-                    
+                        msg2mc = rtnCell(row, measureIdx, measureReq, 'msg2mc')
+                        assignListItem(msg2mc, measureInit.init['msg2mc'])
+
+                        param = rtnCell(row, measureIdx, measureReq, 'param')
+                        assignListItem(param, measureInit.init['param'])
+
+                        group = rtnCell(row, measureIdx, measureReq, 'groups')
+                        assignListItem(group, measureInit.init['groups'])
+
+
                 elif className == 'start': 
-                        if cmpPtnName not in initClassDict:
-                           initClassDict[cmpPtnName] = {}
-                        initClassDict[cmpPtnName][funcLabel] = Start(row)
+                        if startClass: 
+                            startInit = Start(row) 
+                            startClass = False
+
+                        cmpPtnName = rtnCell(row, startIdx, startReq, 'cmpptn')  
+                        funcLabel  = rtnCell(row, startIdx, startReq, 'label')  
+                        addInitClass(cmpPtnName, funcLabel, startInit)
+
+                        param = rtnCell(row, startIdx, startReq, 'param')
+                        assignListItem(param, startInit.init['param'])
+
+                        group = rtnCell(row, startIdx, startReq, 'groups')
+                        assignListItem(group, startInit.init['groups'])
 
                 elif className == 'feed': 
-                        if cmpPtnName not in initClassDict:
-                           initClassDict[cmpPtnName] = {}
-                        initClassDict[cmpPtnName][funcLabel] = Feed(row)
+                        if startClass:
+                            feedInit = Feed(row)
+                            feedClass = False
+
+                        cmpPtnName = rtnCell(row, feedIdx, feedReq, 'cmpptn')  
+                        funcLabel  = rtnCell(row, feedIdx, feedReq, 'label')  
+                        addInitClass(cmpPtnName, funcLabel, feedInit)
+
+                        param = rtnCell(row, feedIdx, feedReq, 'param')
+                        assignListItem(param, feedInit.init['param'])
+
+                        group = rtnCell(row, feedIdx, feedReq, 'groups')
+                        assignListItem(group, feedInit.init['groups'])
 
                 elif className == 'finish': 
-                        if cmpPtnName not in initClassDict:
-                           initClassDict[cmpPtnName] = {}
-                        initClassDict[cmpPtnName][funcLabel] = Finish(row)
+                        if startClass:
+                            finishInit = Finish(row)
+                            startClass = False
 
-                comment = '''
-                elif className == 'streamsrc':
-                        if cmpPtnName not in initClassDict:
-                           initClassDict[cmpPtnName] = {}
-                        initClassDict[cmpPtnName][funcLabel] = StreamSrc(row)
+                        cmpPtnName = rtnCell(row, finishIdx, finishReq, 'cmpptn')  
+                        funcLabel  = rtnCell(row, finishIdx, finishReq, 'label')  
+                        addInitClass(cmpPtnName, funcLabel, finishInit)
 
-                elif className == 'streamdst':
-                        if cmpPtnName not in initClassDict:
-                           initClassDict[cmpPtnName] = {}
-                        initClassDict[cmpPtnName][funcLabel] = StreamDst(row)
-                '''
+                        param = rtnCell(row, finishIdx, finishReq, 'param')
+                        assignListItem(param, finishInit.init['param'])
+
+                        group = rtnCell(row, finishIdx, finishReq, 'groups')
+                        assignListItem(group, finishInit.init['groups'])
+
                 elif className == 'metadata':
-                    if cmpPtnName not in initClassDict:
-                       initClassDict[cmpPtnName] = {}
-                    initClassDict[cmpPtnName][funcLabel] = MetaData(row)
+                    if startClass:
+                        metaInit = MetaData(row)
+                        startClass = False
 
+                    cmpPtnName = rtnCell(row, metaIdx, metaReq, 'cmpptn')  
+                    funcLabel  = rtnCell(row, metaIdx, metaReq, 'label')  
 
-                    name = row[MetaIdx['remove']]
+                    addInitClass(cmpPtnName, funcLabel, metaInit)
 
-                    if len(name) > 0:
-                        initClassDict[cmpPtnName][funcLabel].addMetaRm(name)
+                    group = rtnCell(row, metaIdx, metaReq, 'groups')
+                    assignListItem(group, metaInit.init['groups'])
 
-                    name = row[MetaIdx['name']]
-                    if len(name) > 0:
-                        value = row[MetaIdx['value']]
-                        initClassDict[cmpPtnName][funcLabel].addMetaDict(name, value) 
-                               
+                    add_data  = rtnCell(row, metaIdx, metaReq, 'add_data')
+                    assignListItem(add_data, metaInit.init['add_data'])
 
-                if className in Msg2MCIdx:
-                    ridx = Msg2MCIdx[className]      
-                    if len(row[ridx]) > 0:
-                        initClassDict[cmpPtnName][funcLabel].addMsg2MC(row[ridx], row[ridx+1])
+                    remove  = rtnCell(row, metaIdx, metaReq, 'remove')
+                    assignListItem(remove, metaInit.init['add_data'])
 
-                if className in Msg2MsgIdx:
-                    ridx = Msg2MsgIdx[className]
-                    if len(row[ridx]) > 0:
-                        initClassDict[cmpPtnName][funcLabel].addMsg2Msg(row[ridx], row[ridx+1])
-
-                if className in GroupsIdx:
-                    ridx = GroupsIdx[className]
-                    if ridx <= len(row)-1 and len(row[ridx]) > 0: 
-                        initClassDict[cmpPtnName][funcLabel].addGroup(row[ridx])
                 continue
 
     valid, msg = validateConnections()
@@ -1976,7 +2016,7 @@ def main():
     for cpName, funcInitDict in initClassDict.items():
 
         # cpInitDict[ cpName ] is an initDict
-#FINDME need to distinguish between name and type
+        #FINDME need to distinguish between name and type
         initDict = {'name': cpName, 'cptype': cpName, 'useyaml': True, 'cfg': {}, 'msgs':[]}
 
         if cpName in messages:
@@ -2005,8 +2045,9 @@ def main():
     for funcInst in TimingCodeFuncs:
         timingCodeList.append( funcInst.repTC())
 
+    timingCodeDict = {'Timings': timingCodeList}
     with open(tcDesc_output_file, 'w') as wf:
-        json.dump(timingCodeList, wf)
+        json.dump(timingCodeDict, wf)
 
 if __name__ == '__main__':
     main()
