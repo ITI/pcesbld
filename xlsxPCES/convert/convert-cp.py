@@ -54,7 +54,7 @@ TimingCodeFuncs = []
 width = 0
 
 ptnIdx = {}
-ptnKeys = ('cmpptn','type','func_label_class')
+ptnKeys = ('cmpptn','type','func_label_class', 'srv_label_op')
 ptnReq = ('cmpptn', 'func_label_class')
 
 width = max(width, len(ptnKeys))
@@ -118,13 +118,13 @@ classDict['transfer'] = {'keys': transferKeys, 'idx': transferIdx, 'req': transf
 width = max(width, len(transferKeys)+1)
 
 feedIdx = {}
-feedKeys = ('cmpptn', 'label', 'src_ip', 'dst_ip', 'msg_type', 'data', 'trace', 'groups', 'pkey', 'pvalue')
+feedKeys = ('cmpptn', 'label', 'src_ip', 'dst_ip', 'msg_type', 'data', 'trace', 'groups', 'param')
 feedReq = ('cmpptn', 'label', 'src_ip', 'dst_ip', 'msg_type') 
 classDict['feed'] = {'keys': feedKeys, 'idx': feedIdx, 'req': feedReq }
 width = max(width, len(feedKeys)+1)
 
 metaIdx = {}
-metaKeys = ('cmpptn', 'label', 'remove', 'add_data', 'trace', 'groups')
+metaKeys = ('cmpptn', 'label', 'remove', 'add_data', 'trace', 'groups', 'param')
 metaReq = ('cmpptn', 'label')
 classDict['metadata'] = {'keys': metaKeys, 'idx': metaIdx, 'req': metaReq }
 width = max(width, len(metaKeys)+1)
@@ -185,17 +185,8 @@ class CmpPtnInst:
         self.funcInstList.append(func)  
         funcInstByName[self.name][func.funcName] = func
  
-    def addService(self, srvOp, funcDesc):
-        pieces = funcDesc.split(',') 
-        if len(pieces) == 2:
-            cpName = pieces[0].strip()
-            funcName = pieces[1].strip()
-        else:
-            cpName = ""
-            funcName = pieces[0].strip()
-
-        srvCode = cpName+','+funcName+','+srvOp
-        #self.services[srvOp] = (cpName, funcName)
+    def addService(self, srvLabel, srvOp):
+        srvCode = self.name+','+srvLabel+','+srvOp
         self.services.append(srvCode)
         srvOpDict[srvOp] = True
 
@@ -298,7 +289,7 @@ class Pattern():
     def __init__(self, row):
         self.cmpPtnName  = rtnCell(row, ptnIdx, ptnReq, 'cmpptn')
         self.cmpPtnType  = rtnCell(row, ptnIdx, ptnReq, 'type')
-
+    
     def addFunc(self, func_label_class):
         func_label  = "".join(func_label_class.split())
         pieces = func_label.split(',')
@@ -318,9 +309,24 @@ class Pattern():
         if len(funcLabel) > 0:
             cmpPtnInstDict[self.cmpPtnName].addFunc( FuncInst(self.cmpPtnName, funcClass, funcLabel) )
 
-    def addService(self, srvOp, srvFunc):
-        if len(srvOp) > 0:
-            cmpPtnInstDict[self.cmpPtnName].addService(srvOp, srvFunc)
+    def addService(self, srv_label_op):
+        code = "".join(srv_label_op.split())
+        pieces = tmp.split(',')
+        if len(pieces) != 2:
+            print(f"pattern srv code cell {code} not properly formatted")
+            exit(1)
+    
+        srv_label = pieces[0]
+        srv_op = pieces[1]
+
+        # cmpPtn may have a list of functions, we build the class instance only the first time
+        if len(srv_label) > 0 and self.cmpPtnName not in cmpPtnInstDict:
+            cpi = CmpPtnInst(self.cmpPtnName, self.cmpPtnType)
+            cmpPtnInstDict[self.cmpPtnName] = cpi
+
+        # add the function described in the row
+        if len(srv_label) > 0 and len(srv_op) > 0:
+            cmpPtnInstDict[self.cmpPtnName].addService(srv_label, srv_op)
 
 class Connection():
     def __init__(self, row):
@@ -1242,7 +1248,7 @@ class MetaData:
         self.label = rtnCell(row, mx, mr, 'label')
         trace = rtnCell(row, mx, mr, 'trace')
         
-        self.init = {'remove':[], 'add_data':[], 'trace':trace, 'groups':[]}
+        self.init = {'remove':[], 'add_data':[], 'trace':trace, 'groups':[], 'param': []}
 
     def addGroup(self, groupName):
         groupName = cleanCell(groupName)
@@ -1754,10 +1760,9 @@ def main():
                 if len(func_label_class) > 0:
                     patternInit.addFunc(func_label_class)
 
-                srvOp = rtnCell(row, ptnIdx, ptnReq, 'srv_op')
-                srvLabel = rtnCell(row, ptnIdx, ptnReq, 'srv_label')
-                if len(srvOp) > 0 and len(srvLabel) > 0:
-                    patternInit.addService(srvOp, srvLabel) 
+                srv_label_op = rtnCell(row, ptnIdx, ptnReq, 'srv_label_op')
+                if len(srv_label_op) > 0:
+                    patternInit.addService(srv_label_op)
 
                 continue
     
@@ -1787,8 +1792,10 @@ def main():
 
                         maxCol = len(classDict[className]['keys'])+2
 
-                        cmpPtnName = row[classDict[className]['idx']['cmpptn']].strip()
-                        funcLabel  = row[classDict[className]['idx']['label']].strip()
+                        #cmpPtnName = row[classDict[className]['idx']['cmpptn']].strip()
+                        #funcLabel  = row[classDict[className]['idx']['label']].strip()
+                        prev_cmpPtnName = 'empty'
+                        prev_funcLabel = 'empty'
 
                         startClass = True
 
@@ -1797,14 +1804,17 @@ def main():
                 row = row[:maxCol+1]
 
                 if className == 'srvReq':
+                        cmpPtnName = rtnCell(row, srvReqIdx, srvReqReq, 'cmpptn')  
+                        funcLabel  = rtnCell(row, srvReqIdx, srvReqReq, 'label')  
+                
+                        startClass = (prev_cmpPtnName != cmpPtnName or prev_funcLabel != funcLabel)
                         if startClass:
                             # first time creates the class
                             srvReqInit = SrvReq(row)
-                            startClass = False
+                            addInitClass(cmpPtnName, funcLabel, srvReqInit)
 
-                        cmpPtnName = rtnCell(row, srvReqIdx, srvReqReq, 'cmpptn')  
-                        funcLabel  = rtnCell(row, srvReqIdx, srvReqReq, 'label')  
-                        addInitClass(cmpPtnName, funcLabel, srvReqInit)
+                        prev_cmpPtnName = cmpPtnName
+                        prev_funcLabel = funcLabel
 
                         msg2mc = rtnCell(row, srvReqIdx, srvReqReq, 'msg2mc')
                         assignListItem(msg2mc, srvReqInit.init['msg2mc'])
@@ -1820,14 +1830,16 @@ def main():
 
                 elif className == 'srvRsp': 
                         # srvRsp carries a map so we treat its initialization differently
+                        cmpPtnName = rtnCell(row, srvRspIdx, srvRspReq, 'cmpptn')  
+                        funcLabel  = rtnCell(row, srvRspIdx, srvRspReq, 'label')  
+                        startClass = (prev_cmpPtnName != cmpPtnName or prev_funcLabel != funcLabel)
                         if startClass:
                             # first time creates the class
                             srvRspInit = SrvRsp(row)
-                            startClass = False
+                            addInitClass(cmpPtnName, funcLabel, srvRspInit)
 
-                        cmpPtnName = rtnCell(row, srvRspIdx, srvRspReq, 'cmpptn')  
-                        funcLabel  = rtnCell(row, srvRspIdx, srvRspReq, 'label')  
-                        addInitClass(cmpPtnName, funcLabel, srvRspInit)
+                        prev_cmpPtnName = cmpPtnName
+                        prev_funcLabel = funcLabel
 
                         msg2mc = rtnCell(row, srvRspIdx, srvRspReq, 'msg2mc')
                         assignListItem(msg2mc, srvRspInit.init['msg2mc'])
@@ -1848,13 +1860,15 @@ def main():
                         assignListItem(directprefix, srvRspInit.init['directprefix'])   
 
                 elif className == 'processPckt': 
-                        if startClass:
-                            processPcktInit = ProcessPckt(row)
-                            startClass = False
-
                         cmpPtnName = rtnCell(row, processPcktIdx, processPcktReq, 'cmpptn')  
                         funcLabel  = rtnCell(row, processPcktIdx, processPcktReq, 'label')  
-                        addInitClass(cmpPtnName, funcLabel, processPcktInit)
+                        startClass = (prev_cmpPtnName != cmpPtnName or prev_funcLabel != funcLabel)
+                        if startClass:
+                            processPcktInit = ProcessPckt(row)
+                            addInitClass(cmpPtnName, funcLabel, processPcktInit)
+
+                        prev_cmpPtnName = cmpPtnName
+                        prev_funcLabel = funcLabel
 
                         msg2mc = rtnCell(row, processPcktIdx, processPcktReq, 'msg2mc')
                         assignListItem(msg2mc, processPcktInit.init['msg2mc'])
@@ -1872,13 +1886,15 @@ def main():
                         assignListItem(timing, processPcktInit.init['timing'])
                                                                                                                                                    
                 elif className == 'transfer': 
-                        if startClass:
-                            transferInit = Transfer(row)
-                            startClass = False
- 
                         cmpPtnName = rtnCell(row, transferIdx, transferReq, 'cmpptn')  
                         funcLabel  = rtnCell(row, transferPcktIdx, transferReq, 'label')  
-                        addInitClass(cmpPtnName, funcLabel, transferInit)
+                        startClass = (prev_cmpPtnName != cmpPtnName or prev_funcLabel != funcLabel)
+                        if startClass:
+                            transferInit = Transfer(row)
+                            addInitClass(cmpPtnName, funcLabel, transferInit)
+
+                        prev_cmpPtnName = cmpPtnName
+                        prev_funcLabel = funcLabel
 
                         msg2mc = rtnCell(row, transferIdx, transferReq, 'msg2mc')
                         assignListItem(msg2mc, transferInit.init['msg2mc'])
@@ -1896,13 +1912,15 @@ def main():
                         assignListItem(timing, transferInit.init['timing'])
                                                                                                                                                    
                 elif className == 'measure': 
-                        if startClass:
-                            measureInit = Measure(row)
-                            startClass = False
- 
                         cmpPtnName = rtnCell(row, measureIdx, measureReq, 'cmpptn')  
                         funcLabel  = rtnCell(row, measureIdx, measureReq, 'label')  
-                        addInitClass(cmpPtnName, funcLabel, measureInit)
+                        startClass = (prev_cmpPtnName != cmpPtnName or prev_funcLabel != funcLabel)
+                        if startClass:
+                            measureInit = Measure(row)
+                            addInitClass(cmpPtnName, funcLabel, measureInit)
+
+                        prev_cmpPtnName = cmpPtnName
+                        prev_funcLabel = funcLabel
 
                         msg2mc = rtnCell(row, measureIdx, measureReq, 'msg2mc')
                         assignListItem(msg2mc, measureInit.init['msg2mc'])
@@ -1915,13 +1933,16 @@ def main():
 
 
                 elif className == 'start': 
-                        if startClass: 
-                            startInit = Start(row) 
-                            startClass = False
-
                         cmpPtnName = rtnCell(row, startIdx, startReq, 'cmpptn')  
                         funcLabel  = rtnCell(row, startIdx, startReq, 'label')  
-                        addInitClass(cmpPtnName, funcLabel, startInit)
+                        startClass = (prev_cmpPtnName != cmpPtnName or prev_funcLabel != funcLabel)
+                        if startClass: 
+                            startInit = Start(row) 
+                            addInitClass(cmpPtnName, funcLabel, startInit)
+
+                        prev_cmpPtnName = cmpPtnName
+                        prev_funcLabel = funcLabel
+
 
                         param = rtnCell(row, startIdx, startReq, 'param')
                         assignListItem(param, startInit.init['param'])
@@ -1930,13 +1951,15 @@ def main():
                         assignListItem(group, startInit.init['groups'])
 
                 elif className == 'feed': 
-                        if startClass:
-                            feedInit = Feed(row)
-                            feedClass = False
-
                         cmpPtnName = rtnCell(row, feedIdx, feedReq, 'cmpptn')  
                         funcLabel  = rtnCell(row, feedIdx, feedReq, 'label')  
-                        addInitClass(cmpPtnName, funcLabel, feedInit)
+                        startClass = (prev_cmpPtnName != cmpPtnName or prev_funcLabel != funcLabel)
+                        if startClass:
+                            feedInit = Feed(row)
+                            addInitClass(cmpPtnName, funcLabel, feedInit)
+
+                        prev_cmpPtnName = cmpPtnName
+                        prev_funcLabel = funcLabel
 
                         param = rtnCell(row, feedIdx, feedReq, 'param')
                         assignListItem(param, feedInit.init['param'])
@@ -1945,13 +1968,15 @@ def main():
                         assignListItem(group, feedInit.init['groups'])
 
                 elif className == 'finish': 
-                        if startClass:
-                            finishInit = Finish(row)
-                            startClass = False
-
                         cmpPtnName = rtnCell(row, finishIdx, finishReq, 'cmpptn')  
                         funcLabel  = rtnCell(row, finishIdx, finishReq, 'label')  
-                        addInitClass(cmpPtnName, funcLabel, finishInit)
+                        startClass = (prev_cmpPtnName != cmpPtnName or prev_funcLabel != funcLabel)
+                        if startClass:
+                            finishInit = Finish(row)
+                            addInitClass(cmpPtnName, funcLabel, finishInit)
+
+                        prev_cmpPtnName = cmpPtnName
+                        prev_funcLabel = funcLabel
 
                         param = rtnCell(row, finishIdx, finishReq, 'param')
                         assignListItem(param, finishInit.init['param'])
@@ -1960,14 +1985,15 @@ def main():
                         assignListItem(group, finishInit.init['groups'])
 
                 elif className == 'metadata':
-                    if startClass:
-                        metaInit = MetaData(row)
-                        startClass = False
-
                     cmpPtnName = rtnCell(row, metaIdx, metaReq, 'cmpptn')  
                     funcLabel  = rtnCell(row, metaIdx, metaReq, 'label')  
+                    startClass = (prev_cmpPtnName != cmpPtnName or prev_funcLabel != funcLabel)
+                    if startClass:
+                        metaInit = MetaData(row)
+                        addInitClass(cmpPtnName, funcLabel, metaInit)
 
-                    addInitClass(cmpPtnName, funcLabel, metaInit)
+                    prev_cmpPtnName = cmpPtnName
+                    prev_funcLabel = funcLabel
 
                     group = rtnCell(row, metaIdx, metaReq, 'groups')
                     assignListItem(group, metaInit.init['groups'])
@@ -1977,6 +2003,9 @@ def main():
 
                     remove  = rtnCell(row, metaIdx, metaReq, 'remove')
                     assignListItem(remove, metaInit.init['add_data'])
+
+                    param = rtnCell(row, metaIdx, metaReq, 'param')
+                    assignListItem(param, metaInit.init['param'])
 
                 continue
 
